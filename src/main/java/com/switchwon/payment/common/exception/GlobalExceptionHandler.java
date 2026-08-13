@@ -2,10 +2,12 @@ package com.switchwon.payment.common.exception;
 
 import com.switchwon.payment.common.response.ApiResponse;
 import com.switchwon.payment.common.response.ErrorCode;
+import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -21,8 +23,12 @@ public class GlobalExceptionHandler {
         return toResponse(errorCode);
     }
 
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<ApiResponse<Void>> handleMethodArgumentNotValid(MethodArgumentNotValidException e) {
+    @ExceptionHandler({
+            MethodArgumentNotValidException.class,
+            MissingRequestHeaderException.class,
+            ConstraintViolationException.class
+    })
+    public ResponseEntity<ApiResponse<Void>> handleInvalidRequest(Exception e) {
         log.warn("요청 값 검증 실패: {}", e.getMessage());
         return toResponse(ErrorCode.INVALID_REQUEST);
     }
