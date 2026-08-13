@@ -164,7 +164,20 @@ stateDiagram-v2
 ./gradlew bootRun
 ```
 
-구현 완료 후 실행 포트, H2 설정, 초기 고객과 지갑 데이터 및 PG 모의 방법을 추가합니다.
+### 초기 데이터
+
+스키마는 JPA `ddl-auto`로 생성하고, 고객과 지갑은 `src/main/resources/data.sql`로 제공합니다. 고객 생성 API는 제공하지 않으므로 아래 식별자를 사용해 주세요.
+
+| 고객 ID | 지갑 잔액 |
+|---|---|
+| 1 | 50,000원 |
+| 2 | 0원 |
+
+```bash
+curl http://localhost:8080/api/v1/customers/1/wallet
+```
+
+구현 완료 후 실행 포트, H2 설정과 PG 모의 방법을 추가합니다.
 
 ## 10. 테스트
 
