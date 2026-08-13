@@ -41,4 +41,16 @@ public class Wallet {
         this.balance = balance.plus(amount);
         this.updatedAt = OffsetDateTime.now();
     }
+
+    public boolean hasEnough(Money amount) {
+        return !balance.isLessThan(amount);
+    }
+
+    public void decreaseBalance(Money amount) {
+        if (!hasEnough(amount)) {
+            throw new IllegalStateException("잔액보다 큰 금액을 차감할 수 없습니다.");
+        }
+        this.balance = balance.minus(amount);
+        this.updatedAt = OffsetDateTime.now();
+    }
 }

@@ -35,6 +35,14 @@ public class Money {
         return new Money(amount + other.amount);
     }
 
+    public Money minus(Money other) {
+        return new Money(amount - other.amount);
+    }
+
+    public boolean isLessThan(Money other) {
+        return amount < other.amount;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {

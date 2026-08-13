@@ -107,6 +107,74 @@ class PaymentTest {
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.COMPLETED);
     }
 
+    @Test
+    @DisplayName("PROCESSING으로 전이하면 PG 요청 시각을 남긴다")
+    void startProcessingRecordsPgRequestedAt() {
+        Payment payment = Payment.pending(1L, Money.of(10000), "payment-request-001");
+
+        payment.startProcessing();
+
+        assertThat(payment.getPgRequestedAt()).isNotNull();
+        assertThat(payment.getPgRequestedAt()).isEqualTo(payment.getUpdatedAt());
+    }
+
+    @Test
+    @DisplayName("PROCESSING 결제는 PG 거래 식별자와 함께 COMPLETED로 전이한다")
+    void complete() {
+        Payment payment = paymentWith(PaymentStatus.PROCESSING);
+
+        payment.complete("pg-20260813-0001");
+
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.COMPLETED);
+        assertThat(payment.getPgTransactionId()).isEqualTo("pg-20260813-0001");
+        assertThat(payment.getFailureReason()).isNull();
+    }
+
+    @Test
+    @DisplayName("PENDING 결제는 바로 COMPLETED로 전이할 수 없다")
+    void completeFromPending() {
+        Payment payment = paymentWith(PaymentStatus.PENDING);
+
+        assertThatThrownBy(() -> payment.complete("pg-20260813-0001"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INVALID_PAYMENT_STATUS);
+    }
+
+    @Test
+    @DisplayName("PROCESSING 결제는 실패 사유와 함께 FAILED로 전이한다")
+    void fail() {
+        Payment payment = paymentWith(PaymentStatus.PROCESSING);
+
+        payment.fail(FailureReason.INSUFFICIENT_BALANCE, "pg-20260813-0001");
+
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(payment.getFailureReason()).isEqualTo(FailureReason.INSUFFICIENT_BALANCE);
+        assertThat(payment.getPgTransactionId()).isEqualTo("pg-20260813-0001");
+    }
+
+    @Test
+    @DisplayName("이미 COMPLETED인 결제는 FAILED로 되돌릴 수 없다")
+    void failFromCompleted() {
+        Payment payment = paymentWith(PaymentStatus.COMPLETED);
+
+        assertThatThrownBy(() -> payment.fail(FailureReason.INSUFFICIENT_BALANCE, null))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INVALID_PAYMENT_STATUS);
+    }
+
+    @Test
+    @DisplayName("확정하면 변경 시각을 갱신한다")
+    void settleUpdatesTime() {
+        Payment payment = paymentWith(PaymentStatus.PROCESSING);
+        OffsetDateTime before = payment.getUpdatedAt();
+
+        payment.complete("pg-20260813-0001");
+
+        assertThat(payment.getUpdatedAt()).isAfter(before);
+    }
+
     private Payment paymentWith(PaymentStatus status) {
         Payment payment = Payment.pending(1L, Money.of(10000), "payment-request-001");
         ReflectionTestUtils.setField(payment, "status", status);

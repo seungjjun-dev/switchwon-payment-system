@@ -38,7 +38,7 @@ public class PaymentController {
             @RequestHeader("Idempotency-Key") @NotBlank @Size(max = 100) String idempotencyKey,
             @Valid @RequestBody PaymentRequest request
     ) {
-        Payment payment = paymentService.request(request.customerId(), request.amount(), idempotencyKey);
+        Payment payment = paymentService.pay(request.customerId(), request.amount(), idempotencyKey);
         return ApiResponse.success(PaymentResponse.from(payment));
     }
 

@@ -10,9 +10,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Comparator;
 import java.util.List;
@@ -26,6 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@Sql({"/reset.sql", "/data.sql"})
 class WalletControllerTest {
 
     private static final long CUSTOMER_ID = 1;
@@ -85,7 +86,6 @@ class WalletControllerTest {
     }
 
     @Test
-    @Transactional
     @DisplayName("지갑을 충전하면 충전 금액과 충전 후 잔액을 반환한다")
     void topUp() throws Exception {
         mockMvc.perform(topUpRequest(CUSTOMER_ID, "{\"amount\": 50000}"))
@@ -105,7 +105,6 @@ class WalletControllerTest {
     }
 
     @Test
-    @Transactional
     @DisplayName("충전한 뒤 조회하면 늘어난 잔액이 보인다")
     void balanceAfterTopUp() throws Exception {
         mockMvc.perform(topUpRequest(CUSTOMER_ID, "{\"amount\": 50000}"))
@@ -117,7 +116,6 @@ class WalletControllerTest {
     }
 
     @Test
-    @Transactional
     @DisplayName("충전하면 변경 전후 잔액을 담은 거래 내역이 한 건 생성된다")
     void topUpRecordsTransaction() throws Exception {
         mockMvc.perform(topUpRequest(CUSTOMER_ID, "{\"amount\": 50000}"))
@@ -135,7 +133,6 @@ class WalletControllerTest {
     }
 
     @Test
-    @Transactional
     @DisplayName("여러 번 충전하면 거래 내역이 이어서 쌓인다")
     void topUpTwice() throws Exception {
         mockMvc.perform(topUpRequest(CUSTOMER_ID, "{\"amount\": 30000}"))

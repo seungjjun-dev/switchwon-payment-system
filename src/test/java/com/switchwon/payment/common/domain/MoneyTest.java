@@ -65,6 +65,36 @@ class MoneyTest {
     }
 
     @Test
+    @DisplayName("두 금액을 뺀다")
+    void minus() {
+        assertThat(Money.of(50000).minus(Money.of(30000))).isEqualTo(Money.of(20000));
+    }
+
+    @Test
+    @DisplayName("같은 금액을 빼면 0원이 된다")
+    void minusToZero() {
+        assertThat(Money.of(50000).minus(Money.of(50000))).isEqualTo(Money.zero());
+    }
+
+    @Test
+    @DisplayName("뺄셈은 기존 금액을 바꾸지 않는다")
+    void minusKeepsOriginal() {
+        Money money = Money.of(50000);
+
+        money.minus(Money.of(30000));
+
+        assertThat(money).isEqualTo(Money.of(50000));
+    }
+
+    @Test
+    @DisplayName("더 작은 금액인지 비교한다")
+    void isLessThan() {
+        assertThat(Money.of(50000).isLessThan(Money.of(50001))).isTrue();
+        assertThat(Money.of(50000).isLessThan(Money.of(50000))).isFalse();
+        assertThat(Money.of(50000).isLessThan(Money.of(49999))).isFalse();
+    }
+
+    @Test
     @DisplayName("금액이 같으면 같은 값으로 취급한다")
     void equality() {
         assertThat(Money.of(10000)).isEqualTo(Money.of(10000));

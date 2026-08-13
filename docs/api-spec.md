@@ -22,11 +22,13 @@
 
 ```json
 {
-  "code": "INSUFFICIENT_BALANCE",
-  "message": "지갑 잔액이 부족합니다.",
+  "code": "PAYMENT_NOT_FOUND",
+  "message": "결제를 찾을 수 없습니다.",
   "returnObject": null
 }
 ```
+
+오류 응답은 요청을 처리하지 못한 경우에만 사용한다. 요청을 처리해 업무 결론에 도달했다면 그 결론이 실패라도 성공 응답으로 결과를 전달한다. 4절에서 결제에 적용한다.
 
 ## 2. API 목록
 
@@ -128,21 +130,26 @@ Content-Type: application/json
 }
 ```
 
-PG timeout이나 외부 API 호출 오류는 결제 원장을 `FAILED / SYSTEM_ERROR`로 저장하고 `502 Bad Gateway / EXTERNAL_PAYMENT_ERROR`를 반환한다. 처리 가능한 내부 오류는 `FAILED / SYSTEM_ERROR`로 저장하고 `500 Internal Server Error / INTERNAL_SERVER_ERROR`를 반환한다. 잔액 부족이나 PG 거절도 결제 원장을 `FAILED`로 저장하고 해당 오류 응답을 반환한다.
-
-결제 원장이 생성된 이후의 비즈니스 실패 응답에는 조회 가능한 결제 정보를 포함한다.
+잔액 부족과 PG 거절도 `201 Created`와 결제 정보를 반환한다. 결제 시스템이 정상적으로 동작해 결론에 도달했고 결제 원장이 조회 가능한 상태로 남기 때문이다. 결제 결과는 HTTP 상태가 아니라 `status`와 `failureReason`으로 전달하며, 클라이언트는 요청 응답과 단건 조회에서 같은 방식으로 결과를 읽는다.
 
 ```json
 {
-  "code": "INSUFFICIENT_BALANCE",
-  "message": "지갑 잔액이 부족합니다.",
+  "code": "OK",
+  "message": "정상적으로 처리되었습니다.",
   "returnObject": {
     "paymentId": "a2f30221-31b4-45f3-a591-cab14d40b42e",
+    "customerId": 1,
+    "amount": 200000,
     "status": "FAILED",
-    "failureReason": "INSUFFICIENT_BALANCE"
+    "failureReason": "INSUFFICIENT_BALANCE",
+    "pgTransactionId": "pg-20260813-0002",
+    "createdAt": "2026-08-13T10:12:00+09:00",
+    "updatedAt": "2026-08-13T10:12:01+09:00"
   }
 }
 ```
+
+결론에 도달하지 못한 경우만 오류 응답으로 알린다. PG timeout이나 외부 API 호출 오류는 결제 원장을 `FAILED / SYSTEM_ERROR`로 저장하고 `502 Bad Gateway / EXTERNAL_PAYMENT_ERROR`를, 처리 가능한 내부 오류는 같은 원장과 함께 `500 Internal Server Error / INTERNAL_SERVER_ERROR`를 반환한다. 이렇게 나누면 4xx와 5xx 비율이 정상적인 결제 거절이 아니라 실제 장애만 가리킨다.
 
 동일 멱등키의 결제를 다른 요청이 이미 처리 중이면 PG를 호출하지 않고 `202 Accepted / PAYMENT_IN_PROGRESS`와 현재 결제 정보를 반환한다. 클라이언트는 결제 단건 조회로 최종 결과를 확인한다.
 
@@ -311,12 +318,12 @@ POST /api/v1/admin/payments/{paymentId}/reconcile
 | `404 Not Found` | `CUSTOMER_NOT_FOUND` | 고객이 존재하지 않음 |
 | `404 Not Found` | `WALLET_NOT_FOUND` | 지갑이 존재하지 않음 |
 | `404 Not Found` | `PAYMENT_NOT_FOUND` | 결제가 존재하지 않음 |
-| `409 Conflict` | `INSUFFICIENT_BALANCE` | 지갑 잔액 부족 |
 | `409 Conflict` | `INVALID_PAYMENT_STATUS` | 현재 상태에서 요청을 처리할 수 없음 |
 | `409 Conflict` | `IDEMPOTENCY_CONFLICT` | 동일 멱등키에 다른 요청 내용 사용 |
-| `422 Unprocessable Entity` | `EXTERNAL_REJECTED` | 외부 PG가 결제를 거절함 |
 | `502 Bad Gateway` | `EXTERNAL_PAYMENT_ERROR` | 외부 PG 호출 실패가 확정됨 |
 | `500 Internal Server Error` | `INTERNAL_SERVER_ERROR` | 예상하지 못한 내부 오류 |
+
+잔액 부족과 PG 거절에는 오류 코드를 두지 않는다. 결제 원장이 만들어지고 결론까지 도달한 결과이므로 4절대로 `201`과 `failureReason`으로 전달한다. 실패 사유는 `INSUFFICIENT_BALANCE`, `EXTERNAL_REJECTED`, `SYSTEM_ERROR` 세 가지이며 결제 원장에 저장된다.
 
 `Idempotency-Key`는 공백이 아닌 100자 이하 문자열이어야 한다. 동일 키와 동일 요청이 반복되면 최초 요청으로 생성된 결제 결과를 반환한다. 기존 결제가 `PENDING`이면 해당 결제의 처리를 재개하며, `PENDING → PROCESSING` 조건부 변경에 성공한 요청만 PG를 호출한다.
 

@@ -57,6 +57,9 @@ public class Payment {
     @Column(name = "pg_transaction_id", length = 100)
     private String pgTransactionId;
 
+    @Column(name = "pg_requested_at")
+    private OffsetDateTime pgRequestedAt;
+
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 
@@ -81,6 +84,28 @@ public class Payment {
             throw new BusinessException(ErrorCode.INVALID_PAYMENT_STATUS);
         }
         this.status = PaymentStatus.PROCESSING;
+        this.pgRequestedAt = OffsetDateTime.now();
+        this.updatedAt = this.pgRequestedAt;
+    }
+
+    public void complete(String pgTransactionId) {
+        requireProcessing();
+        this.status = PaymentStatus.COMPLETED;
+        this.pgTransactionId = pgTransactionId;
         this.updatedAt = OffsetDateTime.now();
+    }
+
+    public void fail(FailureReason failureReason, String pgTransactionId) {
+        requireProcessing();
+        this.status = PaymentStatus.FAILED;
+        this.failureReason = failureReason;
+        this.pgTransactionId = pgTransactionId;
+        this.updatedAt = OffsetDateTime.now();
+    }
+
+    private void requireProcessing() {
+        if (status != PaymentStatus.PROCESSING) {
+            throw new BusinessException(ErrorCode.INVALID_PAYMENT_STATUS);
+        }
     }
 }

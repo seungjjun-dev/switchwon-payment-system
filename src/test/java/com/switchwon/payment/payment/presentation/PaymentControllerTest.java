@@ -6,15 +6,17 @@ import com.switchwon.payment.common.domain.Money;
 import com.switchwon.payment.payment.domain.Payment;
 import com.switchwon.payment.payment.domain.PaymentRepository;
 import com.switchwon.payment.payment.domain.PaymentStatus;
+import com.switchwon.payment.payment.infrastructure.RunningServerGatewayConfig;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.UUID;
 
@@ -25,8 +27,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
+@Import(RunningServerGatewayConfig.class)
+@Sql({"/reset.sql", "/data.sql"})
 class PaymentControllerTest {
 
     private static final long CUSTOMER_ID = 1;
@@ -42,8 +46,7 @@ class PaymentControllerTest {
     private PaymentRepository paymentRepository;
 
     @Test
-    @Transactional
-    @DisplayName("결제를 요청하면 201과 함께 PENDING 결제를 반환한다")
+    @DisplayName("결제를 요청하면 201과 함께 완료된 결제를 반환한다")
     void requestPayment() throws Exception {
         mockMvc.perform(paymentRequest(IDEMPOTENCY_KEY, "{\"customerId\": 1, \"amount\": 10000}"))
                 .andExpect(status().isCreated())
@@ -54,20 +57,19 @@ class PaymentControllerTest {
                           "returnObject": {
                             "customerId": 1,
                             "amount": 10000,
-                            "status": "PENDING",
-                            "failureReason": null,
-                            "pgTransactionId": null
+                            "status": "COMPLETED",
+                            "failureReason": null
                           }
                         }
                         """))
                 .andExpect(jsonPath("$.returnObject.paymentId").isNotEmpty())
+                .andExpect(jsonPath("$.returnObject.pgTransactionId").isNotEmpty())
                 .andExpect(jsonPath("$.returnObject.createdAt").isNotEmpty())
                 .andExpect(jsonPath("$.returnObject.updatedAt").isNotEmpty());
     }
 
     @Test
-    @Transactional
-    @DisplayName("결제 요청은 멱등키와 함께 PENDING 원장으로 저장된다")
+    @DisplayName("결제 요청은 멱등키와 함께 결제 원장으로 저장된다")
     void requestPaymentStoresLedger() throws Exception {
         UUID paymentId = requestPaymentAndGetId(IDEMPOTENCY_KEY, 10000);
 
@@ -75,15 +77,44 @@ class PaymentControllerTest {
 
         assertThat(payment.getCustomerId()).isEqualTo(CUSTOMER_ID);
         assertThat(payment.getAmount()).isEqualTo(Money.of(10000));
-        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.PENDING);
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.COMPLETED);
         assertThat(payment.getIdempotencyKey()).isEqualTo(IDEMPOTENCY_KEY);
         assertThat(payment.getFailureReason()).isNull();
-        assertThat(payment.getPgTransactionId()).isNull();
+        assertThat(payment.getPgTransactionId()).isNotBlank();
     }
 
     @Test
-    @Transactional
-    @DisplayName("접수한 결제를 단건 조회하면 같은 내용이 반환된다")
+    @DisplayName("잔액이 부족해 실패한 결제도 201과 함께 조회 가능한 결제 정보를 반환한다")
+    void requestPaymentWithInsufficientBalance() throws Exception {
+        mockMvc.perform(paymentRequest(IDEMPOTENCY_KEY, "{\"customerId\": 1, \"amount\": 60000}"))
+                .andExpect(status().isCreated())
+                .andExpect(content().json("""
+                        {
+                          "code": "OK",
+                          "message": "정상적으로 처리되었습니다.",
+                          "returnObject": {
+                            "customerId": 1,
+                            "amount": 60000,
+                            "status": "FAILED",
+                            "failureReason": "INSUFFICIENT_BALANCE"
+                          }
+                        }
+                        """))
+                .andExpect(jsonPath("$.returnObject.paymentId").isNotEmpty());
+    }
+
+    @Test
+    @DisplayName("PG가 거절한 결제도 201과 함께 실패 사유를 반환한다")
+    void requestPaymentRejectedByGateway() throws Exception {
+        mockMvc.perform(paymentRequest(IDEMPOTENCY_KEY, "{\"customerId\": 1, \"amount\": 10999}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.code").value("OK"))
+                .andExpect(jsonPath("$.returnObject.status").value("FAILED"))
+                .andExpect(jsonPath("$.returnObject.failureReason").value("EXTERNAL_REJECTED"));
+    }
+
+    @Test
+    @DisplayName("결제를 단건 조회하면 요청 응답과 같은 내용이 반환된다")
     void getPayment() throws Exception {
         UUID paymentId = requestPaymentAndGetId(IDEMPOTENCY_KEY, 10000);
 
@@ -97,12 +128,12 @@ class PaymentControllerTest {
                             "paymentId": "%s",
                             "customerId": 1,
                             "amount": 10000,
-                            "status": "PENDING",
-                            "failureReason": null,
-                            "pgTransactionId": null
+                            "status": "COMPLETED",
+                            "failureReason": null
                           }
                         }
                         """.formatted(paymentId)))
+                .andExpect(jsonPath("$.returnObject.pgTransactionId").isNotEmpty())
                 .andExpect(jsonPath("$.returnObject.createdAt").isNotEmpty())
                 .andExpect(jsonPath("$.returnObject.updatedAt").isNotEmpty());
     }

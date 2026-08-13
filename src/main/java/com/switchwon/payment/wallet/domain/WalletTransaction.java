@@ -19,6 +19,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import java.time.OffsetDateTime;
+import java.util.UUID;
 
 @Entity
 @Table(name = "wallet_transaction")
@@ -33,6 +34,9 @@ public class WalletTransaction {
 
     @Column(name = "wallet_id", nullable = false)
     private Long walletId;
+
+    @Column(name = "payment_id")
+    private UUID paymentId;
 
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
@@ -54,8 +58,16 @@ public class WalletTransaction {
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 
-    private WalletTransaction(Long walletId, TransactionType type, Money amount, Money balanceBefore, Money balanceAfter) {
+    private WalletTransaction(
+            Long walletId,
+            UUID paymentId,
+            TransactionType type,
+            Money amount,
+            Money balanceBefore,
+            Money balanceAfter
+    ) {
         this.walletId = walletId;
+        this.paymentId = paymentId;
         this.type = type;
         this.amount = amount;
         this.balanceBefore = balanceBefore;
@@ -64,6 +76,16 @@ public class WalletTransaction {
     }
 
     public static WalletTransaction topUp(Long walletId, Money amount, Money balanceBefore, Money balanceAfter) {
-        return new WalletTransaction(walletId, TransactionType.TOP_UP, amount, balanceBefore, balanceAfter);
+        return new WalletTransaction(walletId, null, TransactionType.TOP_UP, amount, balanceBefore, balanceAfter);
+    }
+
+    public static WalletTransaction payment(
+            Long walletId,
+            UUID paymentId,
+            Money amount,
+            Money balanceBefore,
+            Money balanceAfter
+    ) {
+        return new WalletTransaction(walletId, paymentId, TransactionType.PAYMENT, amount, balanceBefore, balanceAfter);
     }
 }

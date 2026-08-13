@@ -10,6 +10,9 @@ import com.switchwon.payment.wallet.domain.WalletTransactionRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Optional;
+import java.util.UUID;
+
 @Service
 public class WalletService {
 
@@ -39,5 +42,26 @@ public class WalletService {
         WalletTransaction transaction =
                 WalletTransaction.topUp(wallet.getId(), topUpAmount, balanceBefore, wallet.getBalance());
         return walletTransactionRepository.save(transaction);
+    }
+
+    /**
+     * 잔액이 부족하면 예외 대신 빈 값을 돌려준다. 부르는 쪽은 이 트랜잭션 안에서 결제를 실패로 확정하고 커밋해야 하는데,
+     * 참여 트랜잭션에서 던진 예외는 잡아도 rollback-only로 표시되어 그 확정까지 함께 사라진다.
+     */
+    @Transactional
+    public Optional<WalletTransaction> payIfSufficient(Long customerId, UUID paymentId, Money amount) {
+        Wallet wallet = walletRepository.findWithLockByCustomerId(customerId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.CUSTOMER_NOT_FOUND));
+
+        if (!wallet.hasEnough(amount)) {
+            return Optional.empty();
+        }
+
+        Money balanceBefore = wallet.getBalance();
+        wallet.decreaseBalance(amount);
+
+        WalletTransaction transaction =
+                WalletTransaction.payment(wallet.getId(), paymentId, amount, balanceBefore, wallet.getBalance());
+        return Optional.of(walletTransactionRepository.save(transaction));
     }
 }

@@ -3,11 +3,12 @@ package com.switchwon.payment.wallet.domain;
 import com.switchwon.payment.common.domain.Money;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.OffsetDateTime;
 
+import static com.switchwon.payment.wallet.domain.WalletFixture.wallet;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class WalletTest {
 
@@ -65,12 +66,63 @@ class WalletTest {
         assertThat(wallet.getBalance()).isEqualTo(Money.of(100000));
     }
 
-    private Wallet wallet(long balance) {
-        Wallet wallet = new Wallet();
-        ReflectionTestUtils.setField(wallet, "id", 1L);
-        ReflectionTestUtils.setField(wallet, "customerId", 1L);
-        ReflectionTestUtils.setField(wallet, "balance", balance == 0 ? Money.zero() : Money.of(balance));
-        ReflectionTestUtils.setField(wallet, "updatedAt", OffsetDateTime.parse("2026-08-13T10:00:00+09:00"));
-        return wallet;
+    @Test
+    @DisplayName("결제하면 잔액이 그만큼 줄어든다")
+    void decreaseBalance() {
+        Wallet wallet = wallet(50000);
+
+        wallet.decreaseBalance(Money.of(30000));
+
+        assertThat(wallet.getBalance()).isEqualTo(Money.of(20000));
+    }
+
+    @Test
+    @DisplayName("잔액과 같은 금액을 결제하면 잔액이 0원이 된다")
+    void decreaseBalanceToZero() {
+        Wallet wallet = wallet(50000);
+
+        wallet.decreaseBalance(Money.of(50000));
+
+        assertThat(wallet.getBalance()).isEqualTo(Money.zero());
+    }
+
+    @Test
+    @DisplayName("차감하면 변경 시각을 갱신한다")
+    void decreaseBalanceUpdatesTime() {
+        Wallet wallet = wallet(50000);
+        OffsetDateTime before = wallet.getUpdatedAt();
+
+        wallet.decreaseBalance(Money.of(30000));
+
+        assertThat(wallet.getUpdatedAt()).isAfter(before);
+    }
+
+    @Test
+    @DisplayName("잔액보다 큰 금액은 차감할 수 없다")
+    void decreaseBalanceOverBalance() {
+        Wallet wallet = wallet(50000);
+
+        assertThatThrownBy(() -> wallet.decreaseBalance(Money.of(60000)))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(wallet.getBalance()).isEqualTo(Money.of(50000));
+    }
+
+    @Test
+    @DisplayName("잔액이 결제 금액 이상이면 결제할 수 있다")
+    void hasEnough() {
+        Wallet wallet = wallet(50000);
+
+        assertThat(wallet.hasEnough(Money.of(49999))).isTrue();
+        assertThat(wallet.hasEnough(Money.of(50000))).isTrue();
+        assertThat(wallet.hasEnough(Money.of(50001))).isFalse();
+    }
+
+    @Test
+    @DisplayName("잔액이 0원이면 어떤 금액도 결제할 수 없다")
+    void hasEnoughWithEmptyWallet() {
+        Wallet wallet = wallet(0);
+
+        assertThat(wallet.hasEnough(Money.of(1))).isFalse();
     }
 }
