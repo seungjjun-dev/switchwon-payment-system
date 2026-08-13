@@ -7,3 +7,12 @@ spring:
       ddl-auto: create
     open-in-view: false
     defer-datasource-initialization: true
+
+payment:
+  pg:
+    base-url: http://localhost:8080
+    connect-timeout: 1s
+    read-timeout: 3s
+
+mockpg:
+  delay: 5s
