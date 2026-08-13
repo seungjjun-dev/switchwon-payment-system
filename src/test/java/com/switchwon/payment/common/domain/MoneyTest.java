@@ -43,6 +43,28 @@ class MoneyTest {
     }
 
     @Test
+    @DisplayName("두 금액을 더한다")
+    void plus() {
+        assertThat(Money.of(50000).plus(Money.of(30000))).isEqualTo(Money.of(80000));
+    }
+
+    @Test
+    @DisplayName("0원에 더하면 더한 금액이 된다")
+    void plusToZero() {
+        assertThat(Money.zero().plus(Money.of(10000))).isEqualTo(Money.of(10000));
+    }
+
+    @Test
+    @DisplayName("덧셈은 기존 금액을 바꾸지 않는다")
+    void plusKeepsOriginal() {
+        Money money = Money.of(50000);
+
+        money.plus(Money.of(30000));
+
+        assertThat(money).isEqualTo(Money.of(50000));
+    }
+
+    @Test
     @DisplayName("금액이 같으면 같은 값으로 취급한다")
     void equality() {
         assertThat(Money.of(10000)).isEqualTo(Money.of(10000));

@@ -36,4 +36,9 @@ public class Wallet {
 
     @Column(name = "updated_at", nullable = false)
     private OffsetDateTime updatedAt;
+
+    public void increaseBalance(Money amount) {
+        this.balance = balance.plus(amount);
+        this.updatedAt = OffsetDateTime.now();
+    }
 }

@@ -31,6 +31,10 @@ public class Money {
         return new Money(0);
     }
 
+    public Money plus(Money other) {
+        return new Money(amount + other.amount);
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
