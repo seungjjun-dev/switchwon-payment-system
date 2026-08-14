@@ -42,7 +42,6 @@
 | `GET` | `/customers/{customerId}/payments` | 고객 결제 이력 조회 |
 | `GET` | `/admin/payments` | 운영자 결제 이력 조회 |
 | `GET` | `/admin/payments/{paymentId}` | 운영자 결제 상세 조회 |
-| `POST` | `/admin/payments/{paymentId}/reconcile` | 비정상 중단 결제 복구 |
 
 인증과 권한은 과제 범위에서 제외하지만 고객용 API와 운영자용 API의 경로는 분리한다.
 
@@ -159,7 +158,13 @@ Content-Type: application/json
   "message": "결제를 처리하고 있습니다.",
   "returnObject": {
     "paymentId": "a2f30221-31b4-45f3-a591-cab14d40b42e",
-    "status": "PROCESSING"
+    "customerId": 1,
+    "amount": 10000,
+    "status": "PROCESSING",
+    "failureReason": null,
+    "pgTransactionId": null,
+    "createdAt": "2026-08-13T10:14:00+09:00",
+    "updatedAt": "2026-08-13T10:14:00+09:00"
   }
 }
 ```
@@ -186,13 +191,21 @@ POST /api/v1/payments/{paymentId}/cancel
 
 ## 5. 결제 이력 조회
 
+### 페이징 공통 규칙
+
+- `page`는 0부터 시작하며 기본값은 `0`, `size`의 기본값은 `20`이다.
+- `size`는 1 이상 100 이하이고 `page`는 0 이상이다. 벗어나면 `400 INVALID_REQUEST`로 거절한다.
+- 정렬은 생성 시각 내림차순으로 고정하며 클라이언트가 바꿀 수 없다.
+- 응답은 `items`와 함께 `page`, `size`, `totalElements`, `totalPages`를 반환한다.
+- 마지막 페이지를 넘어선 `page`는 오류가 아니라 빈 `items`로 응답한다.
+
 ### 고객 결제 이력
 
 ```http
 GET /api/v1/customers/1/payments?page=0&size=20
 ```
 
-고객에게 필요한 결제 결과만 제공하며 내부 PG 오류 정보는 노출하지 않는다.
+고객에게 필요한 결제 결과만 제공하며 고객 식별자, PG 거래 정보와 내부 오류 정보는 노출하지 않는다. 존재하지 않는 고객은 `404 CUSTOMER_NOT_FOUND`로 응답하여 같은 경로의 지갑 API와 규칙을 맞춘다.
 
 ```json
 {
@@ -223,7 +236,13 @@ GET /api/v1/customers/1/payments?page=0&size=20
 GET /api/v1/admin/payments?customerId=1&status=FAILED&failureReason=SYSTEM_ERROR&from=2026-08-01T00:00:00%2B09:00&to=2026-08-31T23:59:59%2B09:00&page=0&size=20
 ```
 
-모든 검색 조건은 선택이며 생성 시각 내림차순으로 반환한다. `size`는 1 이상 100 이하로 제한한다. 목록에는 운영자가 이상 결제를 식별하는 데 필요한 요약 정보를 제공한다.
+모든 검색 조건은 선택이며 생성 시각 내림차순으로 반환한다. 목록에는 운영자가 이상 결제를 식별하는 데 필요한 요약 정보를 제공하되 오류 메시지는 상세에만 둔다.
+
+`from`과 `to`는 ISO 8601 형식이며 offset의 `+`를 `%2B`로 인코딩해야 한다. 인코딩하지 않으면 `+`가 공백으로 해석되어 `400 INVALID_REQUEST`가 된다.
+
+고객 이력과 달리 존재하지 않는 `customerId`를 지정해도 오류가 아니라 빈 목록으로 응답한다. 목록 조회에서 조건에 맞는 결제가 없는 것과 같은 결과이기 때문이다.
+
+취소에 실패한 결제는 상태가 `COMPLETED`로 돌아오고 `CANCEL_` 접두어 오류 코드를 가진다. `status=COMPLETED`로 좁힌 뒤 `errorCode`가 채워진 건으로 식별한다.
 
 ```json
 {
@@ -272,15 +291,16 @@ GET /api/v1/admin/payments/{paymentId}
     "idempotencyKey": "payment-request-001",
     "pgTransactionId": null,
     "pgRequestedAt": "2026-08-13T10:10:01+09:00",
-    "pgLastCheckedAt": null,
     "errorCode": "PG_REQUEST_FAILED",
-    "errorMessage": "외부 PG 요청을 전송하기 전에 오류가 발생했습니다.",
+    "errorMessage": "외부 PG 승인 요청을 처리하지 못했습니다. SocketTimeoutException: Read timed out",
     "walletTransactions": [],
     "createdAt": "2026-08-13T10:10:00+09:00",
     "updatedAt": "2026-08-13T10:10:03+09:00"
   }
 }
 ```
+
+`errorMessage`는 오류 코드의 설명과 근본 원인 요약을 함께 담으며 500자를 넘으면 잘라 저장한다.
 
 `walletTransactions`에는 해당 결제로 발생한 차감 또는 환불 내역만 포함한다.
 
@@ -295,33 +315,31 @@ GET /api/v1/admin/payments/{paymentId}
 }
 ```
 
-## 6. 비정상 중단 결제 복구
+## 6. 비정상 중단 결제
+
+서버 강제 종료나 DB 장애로 최종 상태를 저장하지 못하면 결제가 `PROCESSING`으로, PG 취소 결과가 확정되지 않으면 `CANCELING`으로 남는다. 정상적인 PG timeout 응답은 이 대상이 아니라 `FAILED / SYSTEM_ERROR`로 처리한다.
+
+운영자는 이 결제를 상태로 검색해 찾는다.
 
 ```http
-POST /api/v1/admin/payments/{paymentId}/reconcile
+GET /api/v1/admin/payments?status=PROCESSING
 ```
 
-서버 강제 종료나 DB 장애로 최종 상태를 저장하지 못해 장시간 `PROCESSING`으로 남은 결제 또는 PG 취소 결과가 불확실한 `CANCELING` 결제의 상태를 조회하고 가능한 후속 처리를 수행한다. 정상적인 PG timeout 응답은 이 대상이 아니라 `FAILED / SYSTEM_ERROR`로 처리한다.
-
-- PG 조회 결과에 따라 상태 확정: `200 OK`와 변경된 결제 정보
-- PG가 아직 처리 중이라고 응답: `202 Accepted`와 현재 결제 정보
-- PG 상태 조회 실패: `502 Bad Gateway`, 기존 중간 상태 유지
-- 확인 대상이 아닌 상태: `409 Conflict`
-
-자동 대사 배치는 구현하지 않으며 이 API를 통해 수동 확인만 제공한다.
+PG 상태를 조회해 최종 상태를 확정하는 복구 API는 구현하지 않았다. 제외 근거는 `design.md` 7절에 있다.
 
 ## 7. 입력 검증과 오류 코드
 
 | HTTP 상태 | 코드 | 발생 조건 |
 |---|---|---|
-| `400 Bad Request` | `INVALID_REQUEST` | 필수값 누락, 형식 오류, 0 이하 금액 |
-| `404 Not Found` | `CUSTOMER_NOT_FOUND` | 고객이 존재하지 않음 |
-| `404 Not Found` | `WALLET_NOT_FOUND` | 지갑이 존재하지 않음 |
+| `400 Bad Request` | `INVALID_REQUEST` | 필수값 누락, 형식 오류, 0 이하 금액, 범위를 벗어난 `page`·`size`, 해석할 수 없는 검색 조건 값 |
+| `404 Not Found` | `CUSTOMER_NOT_FOUND` | 고객 또는 그 고객의 지갑이 존재하지 않음 |
 | `404 Not Found` | `PAYMENT_NOT_FOUND` | 결제가 존재하지 않음 |
 | `409 Conflict` | `INVALID_PAYMENT_STATUS` | 현재 상태에서 요청을 처리할 수 없음 |
 | `409 Conflict` | `IDEMPOTENCY_CONFLICT` | 동일 멱등키에 다른 요청 내용 사용 |
 | `502 Bad Gateway` | `EXTERNAL_PAYMENT_ERROR` | 외부 PG 호출 실패가 확정됨 |
 | `500 Internal Server Error` | `INTERNAL_SERVER_ERROR` | 예상하지 못한 내부 오류 |
+
+고객과 지갑은 1:1이며 지갑은 초기 데이터로 함께 제공하므로 지갑 전용 오류 코드를 두지 않는다. 지갑을 찾지 못하는 상황은 고객이 없는 상황과 같다.
 
 잔액 부족과 PG 거절에는 오류 코드를 두지 않는다. 결제 원장이 만들어지고 결론까지 도달한 결과이므로 4절대로 `201`과 `failureReason`으로 전달한다. 실패 사유는 `INSUFFICIENT_BALANCE`, `EXTERNAL_REJECTED`, `SYSTEM_ERROR` 세 가지이며 결제 원장에 저장된다.
 
@@ -334,7 +352,8 @@ Backend가 연동하는 가상 PG는 다음 기능을 제공한다고 가정한�
 | Method | URI | 설명 |
 |---|---|---|
 | `POST` | `/payments/authorizations` | 결제 승인 요청 |
-| `GET` | `/payments/{merchantPaymentId}` | 결제 상태 조회 |
 | `POST` | `/payments/{pgTransactionId}/cancellations` | 결제 취소 요청 |
 
-승인과 취소 요청에는 내부 결제 ID를 멱등 식별자로 전달한다. PG 응답은 승인, 거절, 취소 및 조회 결과와 PG 거래 식별자를 포함한다. 로컬 실행과 테스트에서는 동일 계약의 모의 서버를 사용한다.
+승인과 취소 요청에는 내부 결제 ID를 멱등 식별자로 전달한다. PG 응답은 승인, 거절, 취소 결과와 PG 거래 식별자를 포함한다. 로컬 실행과 테스트에서는 동일 계약의 모의 서버를 사용한다.
+
+PG 상태 조회(`GET /payments/{merchantPaymentId}`)는 부르는 쪽인 복구 기능을 구현하지 않아 계약에서 제외했다.
