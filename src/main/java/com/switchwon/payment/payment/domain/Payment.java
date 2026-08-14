@@ -13,6 +13,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -24,7 +25,13 @@ import java.time.OffsetDateTime;
 import java.util.UUID;
 
 @Entity
-@Table(name = "payment")
+@Table(
+        name = "payment",
+        uniqueConstraints = @UniqueConstraint(
+                name = "uk_payment_customer_idempotency_key",
+                columnNames = {"customer_id", "idempotency_key"}
+        )
+)
 @Check(constraints = "amount > 0")
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -85,15 +92,6 @@ public class Payment {
 
     public static Payment pending(Long customerId, Money amount, String idempotencyKey) {
         return new Payment(customerId, amount, idempotencyKey);
-    }
-
-    public void startProcessing() {
-        if (status != PaymentStatus.PENDING) {
-            throw new BusinessException(ErrorCode.INVALID_PAYMENT_STATUS);
-        }
-        this.status = PaymentStatus.PROCESSING;
-        this.pgRequestedAt = OffsetDateTime.now();
-        this.updatedAt = this.pgRequestedAt;
     }
 
     public void complete(String pgTransactionId) {

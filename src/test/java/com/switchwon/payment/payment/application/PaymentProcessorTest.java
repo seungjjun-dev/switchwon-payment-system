@@ -61,7 +61,7 @@ class PaymentProcessorTest {
     @DisplayName("결제를 접수하면 PENDING 원장을 저장한다")
     void accept() {
         given(customerRepository.existsById(CUSTOMER_ID)).willReturn(true);
-        given(paymentRepository.save(any(Payment.class))).willAnswer(invocation -> invocation.getArgument(0));
+        given(paymentRepository.saveAndFlush(any(Payment.class))).willAnswer(invocation -> invocation.getArgument(0));
 
         Payment payment = paymentProcessor.accept(CUSTOMER_ID, 10000, IDEMPOTENCY_KEY);
 
@@ -80,19 +80,30 @@ class PaymentProcessorTest {
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.CUSTOMER_NOT_FOUND);
 
-        verify(paymentRepository, never()).save(any());
+        verify(paymentRepository, never()).saveAndFlush(any());
     }
 
     @Test
-    @DisplayName("PG 호출을 시작하면 PROCESSING으로 바꾸고 요청 시각을 남긴다")
+    @DisplayName("조건부 변경에 성공하면 변경된 결제를 돌려준다")
     void startProcessing() {
-        Payment payment = payment(PaymentStatus.PENDING);
+        Payment payment = payment(PaymentStatus.PROCESSING);
+        given(paymentRepository.startProcessing(eq(payment.getId()), any())).willReturn(1);
         given(paymentRepository.findById(payment.getId())).willReturn(Optional.of(payment));
 
-        Payment processing = paymentProcessor.startProcessing(payment.getId());
+        Optional<Payment> processing = paymentProcessor.startProcessing(payment.getId());
 
-        assertThat(processing.getStatus()).isEqualTo(PaymentStatus.PROCESSING);
-        assertThat(processing.getPgRequestedAt()).isNotNull();
+        assertThat(processing).contains(payment);
+    }
+
+    @Test
+    @DisplayName("이미 다른 요청이 PG 호출을 시작했으면 빈 값을 돌려준다")
+    void startProcessingLosesRace() {
+        Payment payment = payment(PaymentStatus.PROCESSING);
+        given(paymentRepository.startProcessing(eq(payment.getId()), any())).willReturn(0);
+
+        Optional<Payment> processing = paymentProcessor.startProcessing(payment.getId());
+
+        assertThat(processing).isEmpty();
     }
 
     @Test

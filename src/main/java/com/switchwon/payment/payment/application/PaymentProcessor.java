@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -53,14 +54,17 @@ public class PaymentProcessor {
         }
 
         Payment payment = Payment.pending(customerId, paymentAmount, idempotencyKey);
-        return paymentRepository.save(payment);
+        return paymentRepository.saveAndFlush(payment);
     }
 
     @Transactional
-    public Payment startProcessing(UUID paymentId) {
-        Payment payment = findById(paymentId);
-        payment.startProcessing();
-        return payment;
+    public Optional<Payment> startProcessing(UUID paymentId) {
+        OffsetDateTime requestedAt = OffsetDateTime.now();
+        int changed = paymentRepository.startProcessing(paymentId, requestedAt);
+        if (changed == 0) {
+            return Optional.empty();
+        }
+        return Optional.of(findById(paymentId));
     }
 
     @Transactional

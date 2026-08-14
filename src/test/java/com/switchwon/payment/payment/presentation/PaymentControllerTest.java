@@ -3,6 +3,7 @@ package com.switchwon.payment.payment.presentation;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.switchwon.payment.common.domain.Money;
+import com.switchwon.payment.payment.application.PaymentProcessor;
 import com.switchwon.payment.payment.domain.Payment;
 import com.switchwon.payment.payment.domain.PaymentRepository;
 import com.switchwon.payment.payment.domain.PaymentStatus;
@@ -41,6 +42,9 @@ class PaymentControllerTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private PaymentProcessor paymentProcessor;
 
     @Autowired
     private PaymentRepository paymentRepository;
@@ -209,11 +213,69 @@ class PaymentControllerTest {
     }
 
     @Test
+    @DisplayName("100자 멱등키는 그대로 받아들인다")
+    void requestPaymentWithLongestIdempotencyKey() throws Exception {
+        String key = "k".repeat(100);
+
+        mockMvc.perform(paymentRequest(key, "{\"customerId\": 1, \"amount\": 10000}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.returnObject.status").value("COMPLETED"));
+    }
+
+    @Test
     @DisplayName("100자를 넘는 멱등키는 400 INVALID_REQUEST로 거부한다")
     void requestPaymentWithTooLongIdempotencyKey() throws Exception {
         mockMvc.perform(paymentRequest("k".repeat(101), "{\"customerId\": 1, \"amount\": 10000}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    }
+
+    @Test
+    @DisplayName("같은 키로 같은 결제를 다시 요청하면 최초 요청과 같은 결제를 그대로 돌려준다")
+    void requestSamePaymentTwice() throws Exception {
+        UUID paymentId = requestPaymentAndGetId(IDEMPOTENCY_KEY, 10000);
+
+        mockMvc.perform(paymentRequest(IDEMPOTENCY_KEY, "{\"customerId\": 1, \"amount\": 10000}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.code").value("OK"))
+                .andExpect(jsonPath("$.returnObject.paymentId").value(paymentId.toString()))
+                .andExpect(jsonPath("$.returnObject.status").value("COMPLETED"));
+    }
+
+    @Test
+    @DisplayName("같은 키로 금액이 다른 결제를 요청하면 409 IDEMPOTENCY_CONFLICT로 거부한다")
+    void requestDifferentPaymentWithSameKey() throws Exception {
+        requestPaymentAndGetId(IDEMPOTENCY_KEY, 10000);
+
+        mockMvc.perform(paymentRequest(IDEMPOTENCY_KEY, "{\"customerId\": 1, \"amount\": 20000}"))
+                .andExpect(status().isConflict())
+                .andExpect(content().json("""
+                        {
+                          "code": "IDEMPOTENCY_CONFLICT",
+                          "message": "이미 사용한 멱등키로 다른 결제를 요청했습니다.",
+                          "returnObject": null
+                        }
+                        """, true));
+    }
+
+    @Test
+    @DisplayName("다른 요청이 처리 중인 결제는 202 PAYMENT_IN_PROGRESS와 현재 결제 정보로 응답한다")
+    void requestPaymentAlreadyInProgress() throws Exception {
+        Payment pending = paymentRepository.save(Payment.pending(CUSTOMER_ID, Money.of(10000), IDEMPOTENCY_KEY));
+        paymentProcessor.startProcessing(pending.getId());
+
+        mockMvc.perform(paymentRequest(IDEMPOTENCY_KEY, "{\"customerId\": 1, \"amount\": 10000}"))
+                .andExpect(status().isAccepted())
+                .andExpect(content().json("""
+                        {
+                          "code": "PAYMENT_IN_PROGRESS",
+                          "message": "결제를 처리하고 있습니다.",
+                          "returnObject": {
+                            "paymentId": "%s",
+                            "status": "PROCESSING"
+                          }
+                        }
+                        """.formatted(pending.getId())));
     }
 
     @Test

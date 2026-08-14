@@ -1,6 +1,9 @@
 package com.switchwon.payment.payment;
 
 import com.switchwon.payment.common.domain.Money;
+import com.switchwon.payment.common.exception.BusinessException;
+import com.switchwon.payment.common.response.ErrorCode;
+import com.switchwon.payment.payment.application.PaymentProcessor;
 import com.switchwon.payment.payment.application.PaymentService;
 import com.switchwon.payment.payment.domain.ExternalPaymentException;
 import com.switchwon.payment.payment.domain.ExternalPaymentGateway;
@@ -36,6 +39,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 /**
  * 결제 요청 하나가 PG 승인을 거쳐 지갑 차감과 상태 확정까지 가는 흐름을 실제 구성으로 확인한다.
@@ -48,11 +54,15 @@ class PaymentFlowIntegrationTest {
 
     private static final long CUSTOMER_ID = 1;
     private static final long WALLET_ID = 1;
+    private static final long OTHER_CUSTOMER_ID = 2;
     private static final long INITIAL_BALANCE = 50000;
     private static final String IDEMPOTENCY_KEY = "payment-request-001";
 
     @Autowired
     private PaymentService paymentService;
+
+    @Autowired
+    private PaymentProcessor paymentProcessor;
 
     @Autowired
     private PaymentRepository paymentRepository;
@@ -180,6 +190,72 @@ class PaymentFlowIntegrationTest {
         assertThat(stored.getErrorMessage()).contains("확정 도중 발생한 오류");
         assertThat(balance()).isEqualTo(Money.of(INITIAL_BALANCE));
         assertThat(walletTransactionRepository.findByWalletId(WALLET_ID)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("같은 키로 같은 결제를 두 번 요청하면 결제와 PG 호출과 차감이 각각 한 번만 일어난다")
+    void repeatSameRequest() {
+        Payment first = paymentService.pay(CUSTOMER_ID, 10000, IDEMPOTENCY_KEY);
+        Payment second = paymentService.pay(CUSTOMER_ID, 10000, IDEMPOTENCY_KEY);
+
+        assertThat(second.getId()).isEqualTo(first.getId());
+        assertThat(second.getStatus()).isEqualTo(PaymentStatus.COMPLETED);
+        assertThat(paymentRepository.findAll()).hasSize(1);
+        assertThat(balance()).isEqualTo(Money.of(40000));
+        assertThat(walletTransactionRepository.findByWalletId(WALLET_ID)).hasSize(1);
+        verify(paymentGateway, times(1)).authorize(any(), any());
+    }
+
+    @Test
+    @DisplayName("같은 키로 금액이 다른 결제를 요청하면 거부하고 기존 결제와 지갑을 건드리지 않는다")
+    void repeatWithDifferentAmount() {
+        Payment first = paymentService.pay(CUSTOMER_ID, 10000, IDEMPOTENCY_KEY);
+
+        assertThatThrownBy(() -> paymentService.pay(CUSTOMER_ID, 20000, IDEMPOTENCY_KEY))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.IDEMPOTENCY_CONFLICT);
+
+        assertThat(onlyPayment().getId()).isEqualTo(first.getId());
+        assertThat(balance()).isEqualTo(Money.of(40000));
+        assertThat(walletTransactionRepository.findByWalletId(WALLET_ID)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("다른 고객이 같은 키를 쓰면 별개의 결제로 처리한다")
+    void sameKeyFromAnotherCustomer() {
+        Payment mine = paymentService.pay(CUSTOMER_ID, 10000, IDEMPOTENCY_KEY);
+        Payment others = paymentService.pay(OTHER_CUSTOMER_ID, 10000, IDEMPOTENCY_KEY);
+
+        assertThat(others.getId()).isNotEqualTo(mine.getId());
+        assertThat(others.getCustomerId()).isEqualTo(OTHER_CUSTOMER_ID);
+        assertThat(paymentRepository.findAll()).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("PENDING으로 남은 결제는 같은 키 재요청에서 최종 상태까지 확정된다")
+    void resumePendingPayment() {
+        Payment pending = paymentRepository.save(Payment.pending(CUSTOMER_ID, Money.of(10000), IDEMPOTENCY_KEY));
+
+        Payment resumed = paymentService.pay(CUSTOMER_ID, 10000, IDEMPOTENCY_KEY);
+
+        assertThat(resumed.getId()).isEqualTo(pending.getId());
+        assertThat(resumed.getStatus()).isEqualTo(PaymentStatus.COMPLETED);
+        assertThat(balance()).isEqualTo(Money.of(40000));
+    }
+
+    @Test
+    @DisplayName("이미 PROCESSING인 결제는 PG를 호출하지 않고 현재 상태를 그대로 돌려준다")
+    void doNotAuthorizeProcessingPayment() {
+        Payment pending = paymentRepository.save(Payment.pending(CUSTOMER_ID, Money.of(10000), IDEMPOTENCY_KEY));
+        paymentProcessor.startProcessing(pending.getId());
+
+        Payment result = paymentService.pay(CUSTOMER_ID, 10000, IDEMPOTENCY_KEY);
+
+        assertThat(result.getId()).isEqualTo(pending.getId());
+        assertThat(result.getStatus()).isEqualTo(PaymentStatus.PROCESSING);
+        assertThat(balance()).isEqualTo(Money.of(INITIAL_BALANCE));
+        verify(paymentGateway, never()).authorize(any(), any());
     }
 
     /**

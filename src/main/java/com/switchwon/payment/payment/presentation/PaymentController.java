@@ -3,12 +3,14 @@ package com.switchwon.payment.payment.presentation;
 import com.switchwon.payment.common.response.ApiResponse;
 import com.switchwon.payment.payment.application.PaymentService;
 import com.switchwon.payment.payment.domain.Payment;
+import com.switchwon.payment.payment.domain.PaymentStatus;
 import com.switchwon.payment.payment.presentation.dto.PaymentRequest;
 import com.switchwon.payment.payment.presentation.dto.PaymentResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -16,7 +18,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.UUID;
@@ -26,6 +27,9 @@ import java.util.UUID;
 @Validated
 public class PaymentController {
 
+    private static final String IN_PROGRESS_CODE = "PAYMENT_IN_PROGRESS";
+    private static final String IN_PROGRESS_MESSAGE = "결제를 처리하고 있습니다.";
+
     private final PaymentService paymentService;
 
     public PaymentController(PaymentService paymentService) {
@@ -33,13 +37,19 @@ public class PaymentController {
     }
 
     @PostMapping("/payments")
-    @ResponseStatus(HttpStatus.CREATED)
-    public ApiResponse<PaymentResponse> requestPayment(
+    public ResponseEntity<ApiResponse<PaymentResponse>> requestPayment(
             @RequestHeader("Idempotency-Key") @NotBlank @Size(max = 100) String idempotencyKey,
             @Valid @RequestBody PaymentRequest request
     ) {
         Payment payment = paymentService.pay(request.customerId(), request.amount(), idempotencyKey);
-        return ApiResponse.success(PaymentResponse.from(payment));
+        PaymentResponse response = PaymentResponse.from(payment);
+
+        if (payment.getStatus() == PaymentStatus.PROCESSING) {
+            ApiResponse<PaymentResponse> body =
+                    new ApiResponse<>(IN_PROGRESS_CODE, IN_PROGRESS_MESSAGE, response);
+            return ResponseEntity.accepted().body(body);
+        }
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(response));
     }
 
     @GetMapping("/payments/{paymentId}")
