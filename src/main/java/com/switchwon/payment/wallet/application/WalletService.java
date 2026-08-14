@@ -10,6 +10,7 @@ import com.switchwon.payment.wallet.domain.WalletTransactionRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -28,6 +29,11 @@ public class WalletService {
     public Wallet getByCustomerId(Long customerId) {
         return walletRepository.findByCustomerId(customerId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.CUSTOMER_NOT_FOUND));
+    }
+
+    @Transactional(readOnly = true)
+    public List<WalletTransaction> getTransactionsByPaymentId(UUID paymentId) {
+        return walletTransactionRepository.findByPaymentIdOrderByIdAsc(paymentId);
     }
 
     @Transactional

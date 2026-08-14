@@ -12,6 +12,7 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Index;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import lombok.AccessLevel;
@@ -30,7 +31,11 @@ import java.util.UUID;
         uniqueConstraints = @UniqueConstraint(
                 name = "uk_payment_customer_idempotency_key",
                 columnNames = {"customer_id", "idempotency_key"}
-        )
+        ),
+        indexes = {
+                @Index(name = "idx_payment_customer_created_at", columnList = "customer_id, created_at"),
+                @Index(name = "idx_payment_status_created_at", columnList = "status, created_at")
+        }
 )
 @Check(constraints = "amount > 0")
 @Getter

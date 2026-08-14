@@ -1,14 +1,20 @@
 package com.switchwon.payment.payment.presentation;
 
 import com.switchwon.payment.common.response.ApiResponse;
+import com.switchwon.payment.common.response.PageResponse;
+import com.switchwon.payment.payment.application.PaymentQueryService;
 import com.switchwon.payment.payment.application.PaymentService;
 import com.switchwon.payment.payment.domain.Payment;
 import com.switchwon.payment.payment.domain.PaymentStatus;
+import com.switchwon.payment.payment.presentation.dto.CustomerPaymentResponse;
 import com.switchwon.payment.payment.presentation.dto.PaymentRequest;
 import com.switchwon.payment.payment.presentation.dto.PaymentResponse;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
@@ -18,6 +24,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.UUID;
@@ -33,9 +40,11 @@ public class PaymentController {
     private static final String CANCEL_IN_PROGRESS_MESSAGE = "결제 취소를 처리하고 있습니다.";
 
     private final PaymentService paymentService;
+    private final PaymentQueryService paymentQueryService;
 
-    public PaymentController(PaymentService paymentService) {
+    public PaymentController(PaymentService paymentService, PaymentQueryService paymentQueryService) {
         this.paymentService = paymentService;
+        this.paymentQueryService = paymentQueryService;
     }
 
     @PostMapping("/payments")
@@ -71,5 +80,16 @@ public class PaymentController {
     public ApiResponse<PaymentResponse> getPayment(@PathVariable UUID paymentId) {
         Payment payment = paymentService.getById(paymentId);
         return ApiResponse.success(PaymentResponse.from(payment));
+    }
+
+    @GetMapping("/customers/{customerId}/payments")
+    public ApiResponse<PageResponse<CustomerPaymentResponse>> getCustomerPayments(
+            @PathVariable Long customerId,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
+    ) {
+        Page<Payment> payments = paymentQueryService.getCustomerPayments(customerId, page, size);
+        Page<CustomerPaymentResponse> responses = payments.map(CustomerPaymentResponse::from);
+        return ApiResponse.success(PageResponse.of(responses));
     }
 }
