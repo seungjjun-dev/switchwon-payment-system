@@ -200,6 +200,20 @@ class PaymentProcessorTest {
     }
 
     @Test
+    @DisplayName("오류 원인이 정확히 컬럼 길이만큼이면 자르지 않는다")
+    void failWithErrorKeepsCauseOfExactLength() {
+        Payment payment = payment(PaymentStatus.PROCESSING);
+        given(paymentRepository.findById(payment.getId())).willReturn(Optional.of(payment));
+
+        String prefix = PaymentErrorCode.SETTLEMENT_FAILED.getDescription() + " IllegalStateException: ";
+        Throwable cause = new IllegalStateException("실".repeat(500 - prefix.length()));
+        paymentProcessor.failWithError(payment.getId(), PaymentErrorCode.SETTLEMENT_FAILED, cause);
+
+        assertThat(payment.getErrorMessage()).hasSize(500);
+        assertThat(payment.getErrorMessage()).doesNotEndWith("...");
+    }
+
+    @Test
     @DisplayName("이미 확정된 결제에는 실패를 기록하지 않는다")
     void failWithErrorKeepsSettledPayment() {
         Payment payment = payment(PaymentStatus.COMPLETED);

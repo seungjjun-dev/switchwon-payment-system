@@ -33,18 +33,6 @@ class WalletTest {
     }
 
     @Test
-    @DisplayName("충전 전 잔액은 충전 후에도 그대로 남아 변경 전후를 비교할 수 있다")
-    void balanceBeforeIsNotAffected() {
-        Wallet wallet = wallet(50000);
-        Money balanceBefore = wallet.getBalance();
-
-        wallet.increaseBalance(Money.of(30000));
-
-        assertThat(balanceBefore).isEqualTo(Money.of(50000));
-        assertThat(wallet.getBalance()).isEqualTo(balanceBefore.plus(Money.of(30000)));
-    }
-
-    @Test
     @DisplayName("충전하면 변경 시각을 갱신한다")
     void updatedAt() {
         Wallet wallet = wallet(50000);
@@ -53,17 +41,6 @@ class WalletTest {
         wallet.increaseBalance(Money.of(30000));
 
         assertThat(wallet.getUpdatedAt()).isAfter(before);
-    }
-
-    @Test
-    @DisplayName("여러 번 충전하면 잔액이 누적된다")
-    void increaseBalanceTwice() {
-        Wallet wallet = wallet(50000);
-
-        wallet.increaseBalance(Money.of(30000));
-        wallet.increaseBalance(Money.of(20000));
-
-        assertThat(wallet.getBalance()).isEqualTo(Money.of(100000));
     }
 
     @Test

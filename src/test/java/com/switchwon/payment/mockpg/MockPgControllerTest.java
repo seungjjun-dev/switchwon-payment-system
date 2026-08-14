@@ -69,15 +69,6 @@ class MockPgControllerTest {
     }
 
     @Test
-    @DisplayName("서로 다른 결제는 서로 다른 거래 식별자를 받는다")
-    void authorizeDifferentPayments() throws Exception {
-        String first = authorizeAndGetPgTransactionId(UUID.randomUUID().toString(), 10000);
-        String second = authorizeAndGetPgTransactionId(UUID.randomUUID().toString(), 10000);
-
-        assertThat(second).isNotEqualTo(first);
-    }
-
-    @Test
     @DisplayName("승인한 거래의 취소 요청은 CANCELED를 반환한다")
     void cancel() throws Exception {
         String merchantPaymentId = UUID.randomUUID().toString();

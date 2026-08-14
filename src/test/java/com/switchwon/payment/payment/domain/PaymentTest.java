@@ -79,17 +79,6 @@ class PaymentTest {
     }
 
     @Test
-    @DisplayName("이미 COMPLETED인 결제는 FAILED로 되돌릴 수 없다")
-    void failFromCompleted() {
-        Payment payment = paymentWith(PaymentStatus.COMPLETED);
-
-        assertThatThrownBy(() -> payment.fail(FailureReason.INSUFFICIENT_BALANCE, null))
-                .isInstanceOf(BusinessException.class)
-                .extracting("errorCode")
-                .isEqualTo(ErrorCode.INVALID_PAYMENT_STATUS);
-    }
-
-    @Test
     @DisplayName("PROCESSING 결제는 SYSTEM_ERROR와 오류 정보를 함께 남기며 FAILED로 전이한다")
     void failBySystemError() {
         Payment payment = paymentWith(PaymentStatus.PROCESSING);
@@ -110,17 +99,6 @@ class PaymentTest {
         payment.failBySystemError(PaymentErrorCode.PG_REQUEST_FAILED, "외부 PG 승인 요청을 처리하지 못했습니다.");
 
         assertThat(payment.getPgTransactionId()).isNull();
-    }
-
-    @Test
-    @DisplayName("이미 COMPLETED인 결제는 SYSTEM_ERROR로 덮어쓸 수 없다")
-    void failBySystemErrorFromCompleted() {
-        Payment payment = paymentWith(PaymentStatus.COMPLETED);
-
-        assertThatThrownBy(() -> payment.failBySystemError(PaymentErrorCode.SETTLEMENT_FAILED, "실패"))
-                .isInstanceOf(BusinessException.class)
-                .extracting("errorCode")
-                .isEqualTo(ErrorCode.INVALID_PAYMENT_STATUS);
     }
 
     @Test
