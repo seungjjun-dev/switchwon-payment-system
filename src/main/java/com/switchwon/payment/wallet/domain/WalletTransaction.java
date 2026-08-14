@@ -11,6 +11,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -22,7 +23,13 @@ import java.time.OffsetDateTime;
 import java.util.UUID;
 
 @Entity
-@Table(name = "wallet_transaction")
+@Table(
+        name = "wallet_transaction",
+        uniqueConstraints = @UniqueConstraint(
+                name = "uk_wallet_transaction_payment_type",
+                columnNames = {"payment_id", "type"}
+        )
+)
 @Check(constraints = "amount > 0 and balance_before >= 0 and balance_after >= 0")
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -87,5 +94,15 @@ public class WalletTransaction {
             Money balanceAfter
     ) {
         return new WalletTransaction(walletId, paymentId, TransactionType.PAYMENT, amount, balanceBefore, balanceAfter);
+    }
+
+    public static WalletTransaction refund(
+            Long walletId,
+            UUID paymentId,
+            Money amount,
+            Money balanceBefore,
+            Money balanceAfter
+    ) {
+        return new WalletTransaction(walletId, paymentId, TransactionType.REFUND, amount, balanceBefore, balanceAfter);
     }
 }

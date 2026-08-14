@@ -3,6 +3,8 @@ package com.switchwon.payment.payment.application;
 import com.switchwon.payment.common.domain.Money;
 import com.switchwon.payment.common.exception.BusinessException;
 import com.switchwon.payment.common.response.ErrorCode;
+import com.switchwon.payment.payment.domain.CancellationStatus;
+import com.switchwon.payment.payment.domain.ExternalPaymentException;
 import com.switchwon.payment.payment.domain.ExternalPaymentGateway;
 import com.switchwon.payment.payment.domain.Payment;
 import com.switchwon.payment.payment.domain.PaymentAuthorization;
@@ -13,7 +15,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -89,6 +90,37 @@ public class PaymentService {
         }
     }
 
+    public Payment cancel(UUID paymentId) {
+        Optional<Payment> canceling = paymentProcessor.startCanceling(paymentId);
+        if (canceling.isEmpty()) {
+            return alreadyHandled(getById(paymentId));
+        }
+
+        String pgTransactionId = canceling.get().getPgTransactionId();
+        CancellationStatus status;
+        try {
+            status = paymentGateway.cancel(paymentId, pgTransactionId);
+        } catch (ExternalPaymentException e) {
+            log.error("PG 취소 결과를 확인하지 못해 취소 진행 중으로 남깁니다: paymentId={}", paymentId, e);
+            return getById(paymentId);
+        }
+
+        if (status != CancellationStatus.CANCELED) {
+            paymentProcessor.failCancellation(paymentId, PaymentErrorCode.CANCEL_REJECTED);
+            throw new ExternalPaymentException();
+        }
+        return paymentProcessor.completeCancellation(paymentId);
+    }
+
+    private Payment alreadyHandled(Payment payment) {
+        PaymentStatus status = payment.getStatus();
+        if (status != PaymentStatus.CANCELED && status != PaymentStatus.CANCELING) {
+            throw new BusinessException(ErrorCode.INVALID_PAYMENT_STATUS);
+        }
+        log.info("이미 취소를 시작한 결제라 PG를 호출하지 않습니다: paymentId={}, status={}", payment.getId(), status);
+        return payment;
+    }
+
     private Optional<Payment> findByIdempotencyKey(Long customerId, String idempotencyKey) {
         return paymentRepository.findByCustomerIdAndIdempotencyKey(customerId, idempotencyKey);
     }
@@ -101,7 +133,6 @@ public class PaymentService {
         }
     }
 
-    @Transactional(readOnly = true)
     public Payment getById(UUID paymentId) {
         return paymentRepository.findById(paymentId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.PAYMENT_NOT_FOUND));

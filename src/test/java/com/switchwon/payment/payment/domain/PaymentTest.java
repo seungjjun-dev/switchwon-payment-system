@@ -124,6 +124,41 @@ class PaymentTest {
     }
 
     @Test
+    @DisplayName("CANCELING 결제는 CANCELED로 전이한다")
+    void completeCancellation() {
+        Payment payment = paymentWith(PaymentStatus.CANCELING);
+
+        payment.completeCancellation();
+
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.CANCELED);
+        assertThat(payment.getErrorCode()).isNull();
+    }
+
+    @Test
+    @DisplayName("CANCELING 결제의 취소 실패를 확정하면 COMPLETED로 되돌리고 취소 오류 정보를 남긴다")
+    void failCancellation() {
+        Payment payment = paymentWith(PaymentStatus.CANCELING);
+
+        payment.failCancellation(PaymentErrorCode.CANCEL_REJECTED, "외부 PG가 결제 취소를 거절했습니다.");
+
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.COMPLETED);
+        assertThat(payment.getFailureReason()).isNull();
+        assertThat(payment.getErrorCode()).isEqualTo(PaymentErrorCode.CANCEL_REJECTED);
+        assertThat(payment.getErrorMessage()).isEqualTo("외부 PG가 결제 취소를 거절했습니다.");
+    }
+
+    @Test
+    @DisplayName("취소를 시작하지 않은 결제는 CANCELED로 전이할 수 없다")
+    void completeCancellationFromCompleted() {
+        Payment payment = paymentWith(PaymentStatus.COMPLETED);
+
+        assertThatThrownBy(payment::completeCancellation)
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INVALID_PAYMENT_STATUS);
+    }
+
+    @Test
     @DisplayName("확정하면 변경 시각을 갱신한다")
     void settleUpdatesTime() {
         Payment payment = paymentWith(PaymentStatus.PROCESSING);

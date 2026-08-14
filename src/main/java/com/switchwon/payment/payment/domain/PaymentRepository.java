@@ -20,4 +20,12 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
             where p.id = :paymentId and p.status = PENDING
             """)
     int startProcessing(@Param("paymentId") UUID paymentId, @Param("requestedAt") OffsetDateTime requestedAt);
+
+    @Modifying(clearAutomatically = true)
+    @Query("""
+            update Payment p
+            set p.status = CANCELING, p.updatedAt = :canceledAt
+            where p.id = :paymentId and p.status = COMPLETED
+            """)
+    int startCanceling(@Param("paymentId") UUID paymentId, @Param("canceledAt") OffsetDateTime canceledAt);
 }

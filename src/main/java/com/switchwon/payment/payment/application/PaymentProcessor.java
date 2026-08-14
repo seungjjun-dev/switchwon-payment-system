@@ -91,6 +91,35 @@ public class PaymentProcessor {
         return payment;
     }
 
+    @Transactional
+    public Optional<Payment> startCanceling(UUID paymentId) {
+        int changed = paymentRepository.startCanceling(paymentId, OffsetDateTime.now());
+        if (changed == 0) {
+            return Optional.empty();
+        }
+        return Optional.of(findById(paymentId));
+    }
+
+    @Transactional
+    public Payment completeCancellation(UUID paymentId) {
+        Payment payment = findById(paymentId);
+
+        walletService.refund(payment.getCustomerId(), paymentId, payment.getAmount());
+        payment.completeCancellation();
+
+        log.info("결제를 취소하고 지갑에 환불했습니다: paymentId={}, customerId={}", paymentId, payment.getCustomerId());
+        return payment;
+    }
+
+    @Transactional
+    public Payment failCancellation(UUID paymentId, PaymentErrorCode errorCode) {
+        Payment payment = findById(paymentId);
+
+        payment.failCancellation(errorCode, errorCode.getDescription());
+        log.error("결제 취소 실패를 확정하고 완료 상태로 되돌립니다: paymentId={}, errorCode={}", paymentId, errorCode);
+        return payment;
+    }
+
     /**
      * 실패를 알린 트랜잭션은 이미 롤백되었으므로 기록은 새 트랜잭션에서 커밋해야 한다.
      */

@@ -29,6 +29,8 @@ public class PaymentController {
 
     private static final String IN_PROGRESS_CODE = "PAYMENT_IN_PROGRESS";
     private static final String IN_PROGRESS_MESSAGE = "결제를 처리하고 있습니다.";
+    private static final String CANCEL_IN_PROGRESS_CODE = "CANCEL_IN_PROGRESS";
+    private static final String CANCEL_IN_PROGRESS_MESSAGE = "결제 취소를 처리하고 있습니다.";
 
     private final PaymentService paymentService;
 
@@ -50,6 +52,19 @@ public class PaymentController {
             return ResponseEntity.accepted().body(body);
         }
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(response));
+    }
+
+    @PostMapping("/payments/{paymentId}/cancel")
+    public ResponseEntity<ApiResponse<PaymentResponse>> cancelPayment(@PathVariable UUID paymentId) {
+        Payment payment = paymentService.cancel(paymentId);
+        PaymentResponse response = PaymentResponse.from(payment);
+
+        if (payment.getStatus() == PaymentStatus.CANCELING) {
+            ApiResponse<PaymentResponse> body =
+                    new ApiResponse<>(CANCEL_IN_PROGRESS_CODE, CANCEL_IN_PROGRESS_MESSAGE, response);
+            return ResponseEntity.accepted().body(body);
+        }
+        return ResponseEntity.ok(ApiResponse.success(response));
     }
 
     @GetMapping("/payments/{paymentId}")

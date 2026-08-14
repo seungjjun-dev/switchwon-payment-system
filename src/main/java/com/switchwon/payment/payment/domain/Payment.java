@@ -118,8 +118,28 @@ public class Payment {
         this.updatedAt = OffsetDateTime.now();
     }
 
+    public void completeCancellation() {
+        requireCanceling();
+        this.status = PaymentStatus.CANCELED;
+        this.updatedAt = OffsetDateTime.now();
+    }
+
+    public void failCancellation(PaymentErrorCode errorCode, String errorMessage) {
+        requireCanceling();
+        this.status = PaymentStatus.COMPLETED;
+        this.errorCode = errorCode;
+        this.errorMessage = errorMessage;
+        this.updatedAt = OffsetDateTime.now();
+    }
+
     private void requireProcessing() {
         if (status != PaymentStatus.PROCESSING) {
+            throw new BusinessException(ErrorCode.INVALID_PAYMENT_STATUS);
+        }
+    }
+
+    private void requireCanceling() {
+        if (status != PaymentStatus.CANCELING) {
             throw new BusinessException(ErrorCode.INVALID_PAYMENT_STATUS);
         }
     }

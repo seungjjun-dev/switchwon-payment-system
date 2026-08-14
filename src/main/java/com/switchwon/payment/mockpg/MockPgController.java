@@ -1,7 +1,9 @@
 package com.switchwon.payment.mockpg;
 
 import com.switchwon.payment.mockpg.dto.AuthorizationRequest;
+import com.switchwon.payment.mockpg.dto.CancellationRequest;
 import com.switchwon.payment.mockpg.dto.TransactionResponse;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -22,6 +24,15 @@ public class MockPgController {
     @PostMapping("/payments/authorizations")
     public TransactionResponse authorize(@RequestBody AuthorizationRequest request) {
         MockPgTransaction transaction = mockPgService.authorize(request.merchantPaymentId(), request.amount());
+        return TransactionResponse.from(transaction);
+    }
+
+    @PostMapping("/payments/{pgTransactionId}/cancellations")
+    public TransactionResponse cancel(
+            @PathVariable String pgTransactionId,
+            @RequestBody CancellationRequest request
+    ) {
+        MockPgTransaction transaction = mockPgService.cancel(pgTransactionId, request.merchantPaymentId());
         return TransactionResponse.from(transaction);
     }
 }

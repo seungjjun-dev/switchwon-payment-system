@@ -77,6 +77,58 @@ class MockPgControllerTest {
         assertThat(second).isNotEqualTo(first);
     }
 
+    @Test
+    @DisplayName("승인한 거래의 취소 요청은 CANCELED를 반환한다")
+    void cancel() throws Exception {
+        String merchantPaymentId = UUID.randomUUID().toString();
+        String pgTransactionId = authorizeAndGetPgTransactionId(merchantPaymentId, 10000);
+
+        mockMvc.perform(cancellationRequest(pgTransactionId, merchantPaymentId))
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {
+                          "merchantPaymentId": "%s",
+                          "pgTransactionId": "%s",
+                          "status": "CANCELED",
+                          "amount": 10000
+                        }
+                        """.formatted(merchantPaymentId, pgTransactionId)));
+    }
+
+    @Test
+    @DisplayName("끝 세 자리가 997인 금액의 거래는 승인하지만 취소는 거절한다")
+    void cancelRejected() throws Exception {
+        String merchantPaymentId = UUID.randomUUID().toString();
+        String pgTransactionId = authorizeAndGetPgTransactionId(merchantPaymentId, 10997);
+
+        mockMvc.perform(cancellationRequest(pgTransactionId, merchantPaymentId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REJECTED"));
+    }
+
+    @Test
+    @DisplayName("알 수 없는 거래 식별자의 취소 요청은 REJECTED를 반환한다")
+    void cancelUnknownTransaction() throws Exception {
+        String merchantPaymentId = UUID.randomUUID().toString();
+
+        mockMvc.perform(cancellationRequest("pg-20260813-9999", merchantPaymentId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REJECTED"));
+    }
+
+    @Test
+    @DisplayName("같은 거래의 취소를 다시 요청해도 CANCELED를 반환한다")
+    void cancelTwice() throws Exception {
+        String merchantPaymentId = UUID.randomUUID().toString();
+        String pgTransactionId = authorizeAndGetPgTransactionId(merchantPaymentId, 10000);
+
+        mockMvc.perform(cancellationRequest(pgTransactionId, merchantPaymentId));
+
+        mockMvc.perform(cancellationRequest(pgTransactionId, merchantPaymentId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELED"));
+    }
+
     private String authorizeAndGetPgTransactionId(String merchantPaymentId, long amount) throws Exception {
         String body = mockMvc.perform(authorizationRequest(merchantPaymentId, amount))
                 .andExpect(status().isOk())
@@ -92,5 +144,11 @@ class MockPgControllerTest {
         return post("/payments/authorizations")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"merchantPaymentId\": \"%s\", \"amount\": %d}".formatted(merchantPaymentId, amount));
+    }
+
+    private static MockHttpServletRequestBuilder cancellationRequest(String pgTransactionId, String merchantPaymentId) {
+        return post("/payments/{pgTransactionId}/cancellations", pgTransactionId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"merchantPaymentId\": \"%s\"}".formatted(merchantPaymentId));
     }
 }

@@ -3,6 +3,7 @@ package com.switchwon.payment.payment.infrastructure;
 import com.switchwon.payment.common.domain.Money;
 import com.switchwon.payment.common.response.ErrorCode;
 import com.switchwon.payment.payment.domain.AuthorizationStatus;
+import com.switchwon.payment.payment.domain.CancellationStatus;
 import com.switchwon.payment.payment.domain.ExternalPaymentException;
 import com.switchwon.payment.payment.domain.ExternalPaymentGateway;
 import com.switchwon.payment.payment.domain.PaymentAuthorization;
@@ -82,6 +83,30 @@ class RestClientExternalPaymentGatewayTest {
                 .isInstanceOf(ExternalPaymentException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.EXTERNAL_PAYMENT_ERROR);
+    }
+
+    @Test
+    @DisplayName("PG가 취소를 받아들이면 CANCELED를 반환한다")
+    void cancelApproved() {
+        ExternalPaymentGateway gateway = gateway("http://localhost:" + port);
+        UUID paymentId = UUID.randomUUID();
+        String pgTransactionId = gateway.authorize(paymentId, Money.of(10000)).pgTransactionId();
+
+        CancellationStatus status = gateway.cancel(paymentId, pgTransactionId);
+
+        assertThat(status).isEqualTo(CancellationStatus.CANCELED);
+    }
+
+    @Test
+    @DisplayName("PG가 취소를 거절하면 예외 없이 REJECTED를 반환한다")
+    void cancelRejected() {
+        ExternalPaymentGateway gateway = gateway("http://localhost:" + port);
+        UUID paymentId = UUID.randomUUID();
+        String pgTransactionId = gateway.authorize(paymentId, Money.of(10997)).pgTransactionId();
+
+        CancellationStatus status = gateway.cancel(paymentId, pgTransactionId);
+
+        assertThat(status).isEqualTo(CancellationStatus.REJECTED);
     }
 
     private ExternalPaymentGateway gateway(String baseUrl) {

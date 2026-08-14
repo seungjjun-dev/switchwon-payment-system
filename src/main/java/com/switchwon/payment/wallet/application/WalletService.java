@@ -64,4 +64,17 @@ public class WalletService {
                 WalletTransaction.payment(wallet.getId(), paymentId, amount, balanceBefore, wallet.getBalance());
         return Optional.of(walletTransactionRepository.save(transaction));
     }
+
+    @Transactional
+    public WalletTransaction refund(Long customerId, UUID paymentId, Money amount) {
+        Wallet wallet = walletRepository.findWithLockByCustomerId(customerId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.CUSTOMER_NOT_FOUND));
+
+        Money balanceBefore = wallet.getBalance();
+        wallet.increaseBalance(amount);
+
+        WalletTransaction transaction =
+                WalletTransaction.refund(wallet.getId(), paymentId, amount, balanceBefore, wallet.getBalance());
+        return walletTransactionRepository.saveAndFlush(transaction);
+    }
 }

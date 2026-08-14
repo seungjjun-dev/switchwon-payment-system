@@ -292,6 +292,100 @@ class PaymentControllerTest {
                         """, true));
     }
 
+    @Test
+    @DisplayName("완료된 결제를 취소하면 200과 CANCELED 결제를 반환한다")
+    void cancelPayment() throws Exception {
+        UUID paymentId = requestPaymentAndGetId(IDEMPOTENCY_KEY, 10000);
+
+        mockMvc.perform(post("/api/v1/payments/{paymentId}/cancel", paymentId))
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {
+                          "code": "OK",
+                          "message": "정상적으로 처리되었습니다.",
+                          "returnObject": {
+                            "paymentId": "%s",
+                            "customerId": 1,
+                            "amount": 10000,
+                            "status": "CANCELED",
+                            "failureReason": null
+                          }
+                        }
+                        """.formatted(paymentId)));
+    }
+
+    @Test
+    @DisplayName("이미 취소된 결제를 다시 취소하면 200과 기존 취소 결과를 반환한다")
+    void cancelPaymentTwice() throws Exception {
+        UUID paymentId = requestPaymentAndGetId(IDEMPOTENCY_KEY, 10000);
+        mockMvc.perform(post("/api/v1/payments/{paymentId}/cancel", paymentId));
+
+        mockMvc.perform(post("/api/v1/payments/{paymentId}/cancel", paymentId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("OK"))
+                .andExpect(jsonPath("$.returnObject.status").value("CANCELED"));
+    }
+
+    @Test
+    @DisplayName("다른 요청이 취소하고 있는 결제는 202 CANCEL_IN_PROGRESS와 현재 결제 정보로 응답한다")
+    void cancelPaymentAlreadyInProgress() throws Exception {
+        UUID paymentId = requestPaymentAndGetId(IDEMPOTENCY_KEY, 10000);
+        paymentProcessor.startCanceling(paymentId);
+
+        mockMvc.perform(post("/api/v1/payments/{paymentId}/cancel", paymentId))
+                .andExpect(status().isAccepted())
+                .andExpect(content().json("""
+                        {
+                          "code": "CANCEL_IN_PROGRESS",
+                          "message": "결제 취소를 처리하고 있습니다.",
+                          "returnObject": {
+                            "paymentId": "%s",
+                            "status": "CANCELING"
+                          }
+                        }
+                        """.formatted(paymentId)));
+    }
+
+    @Test
+    @DisplayName("PG가 취소를 거절하면 502 EXTERNAL_PAYMENT_ERROR로 응답한다")
+    void cancelPaymentRejectedByGateway() throws Exception {
+        UUID paymentId = requestPaymentAndGetId(IDEMPOTENCY_KEY, 10997);
+
+        mockMvc.perform(post("/api/v1/payments/{paymentId}/cancel", paymentId))
+                .andExpect(status().isBadGateway())
+                .andExpect(content().json("""
+                        {
+                          "code": "EXTERNAL_PAYMENT_ERROR",
+                          "message": "외부 결제 요청에 실패했습니다.",
+                          "returnObject": null
+                        }
+                        """, true));
+    }
+
+    @Test
+    @DisplayName("완료되지 않은 결제를 취소하면 409 INVALID_PAYMENT_STATUS로 응답한다")
+    void cancelUncancelablePayment() throws Exception {
+        UUID paymentId = requestPaymentAndGetId(IDEMPOTENCY_KEY, 60000);
+
+        mockMvc.perform(post("/api/v1/payments/{paymentId}/cancel", paymentId))
+                .andExpect(status().isConflict())
+                .andExpect(content().json("""
+                        {
+                          "code": "INVALID_PAYMENT_STATUS",
+                          "message": "현재 결제 상태에서 처리할 수 없는 요청입니다.",
+                          "returnObject": null
+                        }
+                        """, true));
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 결제를 취소하면 404 PAYMENT_NOT_FOUND로 응답한다")
+    void cancelUnknownPayment() throws Exception {
+        mockMvc.perform(post("/api/v1/payments/{paymentId}/cancel", UUID.randomUUID()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("PAYMENT_NOT_FOUND"));
+    }
+
     private UUID requestPaymentAndGetId(String idempotencyKey, long amount) throws Exception {
         String body = mockMvc.perform(paymentRequest(idempotencyKey,
                         "{\"customerId\": %d, \"amount\": %d}".formatted(CUSTOMER_ID, amount)))

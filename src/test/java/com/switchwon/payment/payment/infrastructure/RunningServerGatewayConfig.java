@@ -1,6 +1,7 @@
 package com.switchwon.payment.payment.infrastructure;
 
 import com.switchwon.payment.common.domain.Money;
+import com.switchwon.payment.payment.domain.CancellationStatus;
 import com.switchwon.payment.payment.domain.ExternalPaymentGateway;
 import com.switchwon.payment.payment.domain.PaymentAuthorization;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -38,6 +39,11 @@ public class RunningServerGatewayConfig {
         @Override
         public PaymentAuthorization authorize(UUID paymentId, Money amount) {
             return delegate().authorize(paymentId, amount);
+        }
+
+        @Override
+        public CancellationStatus cancel(UUID paymentId, String pgTransactionId) {
+            return delegate().cancel(paymentId, pgTransactionId);
         }
 
         private ExternalPaymentGateway delegate() {
