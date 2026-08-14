@@ -4,9 +4,11 @@ import com.switchwon.payment.common.domain.Money;
 import com.switchwon.payment.common.exception.BusinessException;
 import com.switchwon.payment.common.response.ErrorCode;
 import com.switchwon.payment.payment.domain.AuthorizationStatus;
+import com.switchwon.payment.payment.domain.ExternalPaymentException;
 import com.switchwon.payment.payment.domain.ExternalPaymentGateway;
 import com.switchwon.payment.payment.domain.Payment;
 import com.switchwon.payment.payment.domain.PaymentAuthorization;
+import com.switchwon.payment.payment.domain.PaymentErrorCode;
 import com.switchwon.payment.payment.domain.PaymentRepository;
 import com.switchwon.payment.payment.domain.PaymentStatus;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +19,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.net.SocketTimeoutException;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -24,6 +27,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
@@ -89,6 +93,52 @@ class PaymentServiceTest {
                 .isEqualTo(ErrorCode.CUSTOMER_NOT_FOUND);
 
         verify(paymentGateway, never()).authorize(any(), any());
+    }
+
+    @Test
+    @DisplayName("PG 호출이 실패하면 PG_REQUEST_FAILED로 기록하고 예외를 그대로 전달한다")
+    void recordGatewayFailure() {
+        Payment payment = payment(PaymentStatus.PROCESSING);
+        ExternalPaymentException cause = new ExternalPaymentException(new SocketTimeoutException("Read timed out"));
+        given(paymentProcessor.accept(anyLong(), anyLong(), anyString())).willReturn(payment);
+        given(paymentProcessor.startProcessing(payment.getId())).willReturn(payment);
+        given(paymentGateway.authorize(payment.getId(), Money.of(10000))).willThrow(cause);
+
+        assertThatThrownBy(() -> paymentService.pay(CUSTOMER_ID, 10000, IDEMPOTENCY_KEY)).isSameAs(cause);
+
+        verify(paymentProcessor).failWithError(payment.getId(), PaymentErrorCode.PG_REQUEST_FAILED, cause);
+        verify(paymentProcessor, never()).settle(any(), any());
+    }
+
+    @Test
+    @DisplayName("확정에 실패하면 SETTLEMENT_FAILED로 기록하고 예외를 그대로 전달한다")
+    void recordSettlementFailure() {
+        Payment payment = payment(PaymentStatus.PROCESSING);
+        PaymentAuthorization authorization =
+                new PaymentAuthorization(AuthorizationStatus.APPROVED, PG_TRANSACTION_ID);
+        IllegalStateException cause = new IllegalStateException("확정 도중 발생한 오류");
+        given(paymentProcessor.accept(anyLong(), anyLong(), anyString())).willReturn(payment);
+        given(paymentProcessor.startProcessing(payment.getId())).willReturn(payment);
+        given(paymentGateway.authorize(payment.getId(), Money.of(10000))).willReturn(authorization);
+        given(paymentProcessor.settle(payment.getId(), authorization)).willThrow(cause);
+
+        assertThatThrownBy(() -> paymentService.pay(CUSTOMER_ID, 10000, IDEMPOTENCY_KEY)).isSameAs(cause);
+
+        verify(paymentProcessor).failWithError(payment.getId(), PaymentErrorCode.SETTLEMENT_FAILED, cause);
+    }
+
+    @Test
+    @DisplayName("실패를 기록하지 못해도 원래 실패 원인을 그대로 전달한다")
+    void keepOriginalCauseWhenRecordingFails() {
+        Payment payment = payment(PaymentStatus.PROCESSING);
+        ExternalPaymentException cause = new ExternalPaymentException(new SocketTimeoutException("Read timed out"));
+        given(paymentProcessor.accept(anyLong(), anyLong(), anyString())).willReturn(payment);
+        given(paymentProcessor.startProcessing(payment.getId())).willReturn(payment);
+        given(paymentGateway.authorize(payment.getId(), Money.of(10000))).willThrow(cause);
+        willThrow(new IllegalStateException("기록 실패"))
+                .given(paymentProcessor).failWithError(any(), any(), any());
+
+        assertThatThrownBy(() -> paymentService.pay(CUSTOMER_ID, 10000, IDEMPOTENCY_KEY)).isSameAs(cause);
     }
 
     private static Payment payment(PaymentStatus status) {

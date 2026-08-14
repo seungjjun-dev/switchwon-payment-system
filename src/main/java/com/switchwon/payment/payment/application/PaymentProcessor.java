@@ -7,13 +7,16 @@ import com.switchwon.payment.payment.domain.AuthorizationStatus;
 import com.switchwon.payment.payment.domain.FailureReason;
 import com.switchwon.payment.payment.domain.Payment;
 import com.switchwon.payment.payment.domain.PaymentAuthorization;
+import com.switchwon.payment.payment.domain.PaymentErrorCode;
 import com.switchwon.payment.payment.domain.PaymentRepository;
+import com.switchwon.payment.payment.domain.PaymentStatus;
 import com.switchwon.payment.wallet.application.WalletService;
 import com.switchwon.payment.wallet.domain.CustomerRepository;
 import com.switchwon.payment.wallet.domain.WalletTransaction;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Optional;
@@ -23,6 +26,9 @@ import java.util.UUID;
 public class PaymentProcessor {
 
     private static final Logger log = LoggerFactory.getLogger(PaymentProcessor.class);
+
+    private static final int MAX_ERROR_MESSAGE_LENGTH = 500;
+    private static final String ELLIPSIS = "...";
 
     private final PaymentRepository paymentRepository;
     private final CustomerRepository customerRepository;
@@ -81,8 +87,45 @@ public class PaymentProcessor {
         return payment;
     }
 
+    /**
+     * 실패를 알린 트랜잭션은 이미 롤백되었으므로 기록은 새 트랜잭션에서 커밋해야 한다.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void failWithError(UUID paymentId, PaymentErrorCode errorCode, Throwable cause) {
+        Payment payment = findById(paymentId);
+        if (payment.getStatus() != PaymentStatus.PROCESSING) {
+            log.warn("이미 확정된 결제라 실패 정보를 남기지 않습니다: paymentId={}, status={}",
+                    paymentId, payment.getStatus());
+            return;
+        }
+
+        payment.failBySystemError(errorCode, describe(errorCode, cause));
+        log.error("결제를 실패로 확정합니다: paymentId={}, errorCode={}", paymentId, errorCode);
+    }
+
     private Payment findById(UUID paymentId) {
         return paymentRepository.findById(paymentId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.PAYMENT_NOT_FOUND));
+    }
+
+    private static String describe(PaymentErrorCode errorCode, Throwable cause) {
+        String description = errorCode.getDescription() + " " + summarize(cause);
+        if (description.length() <= MAX_ERROR_MESSAGE_LENGTH) {
+            return description;
+        }
+        return description.substring(0, MAX_ERROR_MESSAGE_LENGTH - ELLIPSIS.length()) + ELLIPSIS;
+    }
+
+    private static String summarize(Throwable cause) {
+        Throwable rootCause = cause;
+        while (rootCause.getCause() != null) {
+            rootCause = rootCause.getCause();
+        }
+
+        String message = rootCause.getMessage();
+        if (message == null) {
+            return rootCause.getClass().getSimpleName();
+        }
+        return rootCause.getClass().getSimpleName() + ": " + message;
     }
 }

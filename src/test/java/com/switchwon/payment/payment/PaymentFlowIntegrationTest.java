@@ -2,12 +2,15 @@ package com.switchwon.payment.payment;
 
 import com.switchwon.payment.common.domain.Money;
 import com.switchwon.payment.payment.application.PaymentService;
+import com.switchwon.payment.payment.domain.ExternalPaymentException;
 import com.switchwon.payment.payment.domain.ExternalPaymentGateway;
 import com.switchwon.payment.payment.domain.FailureReason;
 import com.switchwon.payment.payment.domain.Payment;
+import com.switchwon.payment.payment.domain.PaymentErrorCode;
 import com.switchwon.payment.payment.domain.PaymentRepository;
 import com.switchwon.payment.payment.domain.PaymentStatus;
 import com.switchwon.payment.payment.infrastructure.RunningServerGatewayConfig;
+import com.switchwon.payment.wallet.application.WalletService;
 import com.switchwon.payment.wallet.domain.TransactionType;
 import com.switchwon.payment.wallet.domain.Wallet;
 import com.switchwon.payment.wallet.domain.WalletRepository;
@@ -22,14 +25,17 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.net.http.HttpTimeoutException;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.willAnswer;
+import static org.mockito.BDDMockito.willThrow;
 
 /**
  * 결제 요청 하나가 PG 승인을 거쳐 지갑 차감과 상태 확정까지 가는 흐름을 실제 구성으로 확인한다.
@@ -59,6 +65,9 @@ class PaymentFlowIntegrationTest {
 
     @MockitoSpyBean
     private ExternalPaymentGateway paymentGateway;
+
+    @MockitoSpyBean
+    private WalletService walletService;
 
     @Test
     @DisplayName("PG 승인을 거쳐 지갑을 차감하고 COMPLETED로 저장한다")
@@ -130,6 +139,50 @@ class PaymentFlowIntegrationTest {
     }
 
     /**
+     * 소켓 지연이 {@link ExternalPaymentException}으로 변환되는 것은 gateway 테스트에서 실제 HTTP로 확인했으므로
+     * 여기서는 그 예외가 원장에 어떻게 남는지만 본다.
+     */
+    @Test
+    @DisplayName("PG 응답이 timeout이면 잔액을 건드리지 않고 SYSTEM_ERROR와 오류 정보를 남긴다")
+    void gatewayTimeout() {
+        willThrow(new ExternalPaymentException(new HttpTimeoutException("Request cancelled")))
+                .given(paymentGateway).authorize(any(), any());
+
+        assertThatThrownBy(() -> paymentService.pay(CUSTOMER_ID, 10000, IDEMPOTENCY_KEY))
+                .isInstanceOf(ExternalPaymentException.class);
+
+        Payment stored = onlyPayment();
+
+        assertThat(stored.getStatus()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(stored.getFailureReason()).isEqualTo(FailureReason.SYSTEM_ERROR);
+        assertThat(stored.getErrorCode()).isEqualTo(PaymentErrorCode.PG_REQUEST_FAILED);
+        assertThat(stored.getErrorMessage()).contains("HttpTimeoutException: Request cancelled");
+        assertThat(balance()).isEqualTo(Money.of(INITIAL_BALANCE));
+        assertThat(walletTransactionRepository.findByWalletId(WALLET_ID)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("PG 승인 뒤 확정에 실패하면 지갑 변경은 롤백되고 실패 이력만 남는다")
+    void settlementFailure() {
+        willAnswer(invocation -> {
+            invocation.callRealMethod();
+            throw new IllegalStateException("확정 도중 발생한 오류");
+        }).given(walletService).payIfSufficient(any(), any(), any());
+
+        assertThatThrownBy(() -> paymentService.pay(CUSTOMER_ID, 10000, IDEMPOTENCY_KEY))
+                .isInstanceOf(IllegalStateException.class);
+
+        Payment stored = onlyPayment();
+
+        assertThat(stored.getStatus()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(stored.getFailureReason()).isEqualTo(FailureReason.SYSTEM_ERROR);
+        assertThat(stored.getErrorCode()).isEqualTo(PaymentErrorCode.SETTLEMENT_FAILED);
+        assertThat(stored.getErrorMessage()).contains("확정 도중 발생한 오류");
+        assertThat(balance()).isEqualTo(Money.of(INITIAL_BALANCE));
+        assertThat(walletTransactionRepository.findByWalletId(WALLET_ID)).isEmpty();
+    }
+
+    /**
      * 승인 요청은 진짜 gateway로 넘겨 내장 mock PG를 실제로 호출하고, 호출 시점의 상태만 들여다본다.
      * 트랜잭션이 없으면 JPA 비관적 락도 유지될 수 없으므로 락 부재도 이 관찰로 함께 확인된다.
      */
@@ -151,6 +204,12 @@ class PaymentFlowIntegrationTest {
         assertThat(transactionActive).isFalse();
         assertThat(observed.get().getStatus()).isEqualTo(PaymentStatus.PROCESSING);
         assertThat(observed.get().getPgRequestedAt()).isNotNull();
+    }
+
+    private Payment onlyPayment() {
+        List<Payment> payments = paymentRepository.findAll();
+        assertThat(payments).hasSize(1);
+        return payments.get(0);
     }
 
     private Money balance() {

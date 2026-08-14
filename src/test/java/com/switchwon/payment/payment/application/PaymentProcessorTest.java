@@ -7,6 +7,7 @@ import com.switchwon.payment.payment.domain.AuthorizationStatus;
 import com.switchwon.payment.payment.domain.FailureReason;
 import com.switchwon.payment.payment.domain.Payment;
 import com.switchwon.payment.payment.domain.PaymentAuthorization;
+import com.switchwon.payment.payment.domain.PaymentErrorCode;
 import com.switchwon.payment.payment.domain.PaymentRepository;
 import com.switchwon.payment.payment.domain.PaymentStatus;
 import com.switchwon.payment.wallet.application.WalletService;
@@ -20,6 +21,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.net.SocketTimeoutException;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.UUID;
@@ -143,6 +145,60 @@ class PaymentProcessorTest {
         paymentProcessor.settle(payment.getId(), rejected());
 
         verify(walletService, never()).payIfSufficient(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("실패를 기록하면 SYSTEM_ERROR와 함께 오류 코드와 원인을 남긴다")
+    void failWithError() {
+        Payment payment = payment(PaymentStatus.PROCESSING);
+        given(paymentRepository.findById(payment.getId())).willReturn(Optional.of(payment));
+
+        paymentProcessor.failWithError(
+                payment.getId(), PaymentErrorCode.PG_REQUEST_FAILED, new SocketTimeoutException("Read timed out"));
+
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(payment.getFailureReason()).isEqualTo(FailureReason.SYSTEM_ERROR);
+        assertThat(payment.getErrorCode()).isEqualTo(PaymentErrorCode.PG_REQUEST_FAILED);
+        assertThat(payment.getErrorMessage())
+                .isEqualTo("외부 PG 승인 요청을 처리하지 못했습니다. SocketTimeoutException: Read timed out");
+    }
+
+    @Test
+    @DisplayName("오류 원인은 감싼 예외가 아니라 근본 원인으로 남긴다")
+    void failWithErrorUsesRootCause() {
+        Payment payment = payment(PaymentStatus.PROCESSING);
+        given(paymentRepository.findById(payment.getId())).willReturn(Optional.of(payment));
+
+        Throwable cause = new IllegalStateException("wrapper", new SocketTimeoutException("Read timed out"));
+        paymentProcessor.failWithError(payment.getId(), PaymentErrorCode.PG_REQUEST_FAILED, cause);
+
+        assertThat(payment.getErrorMessage()).endsWith("SocketTimeoutException: Read timed out");
+    }
+
+    @Test
+    @DisplayName("오류 원인이 길면 컬럼 길이에 맞게 잘라서 남긴다")
+    void failWithErrorTruncatesLongCause() {
+        Payment payment = payment(PaymentStatus.PROCESSING);
+        given(paymentRepository.findById(payment.getId())).willReturn(Optional.of(payment));
+
+        Throwable cause = new IllegalStateException("실".repeat(600));
+        paymentProcessor.failWithError(payment.getId(), PaymentErrorCode.SETTLEMENT_FAILED, cause);
+
+        assertThat(payment.getErrorMessage()).hasSize(500);
+        assertThat(payment.getErrorMessage()).endsWith("...");
+    }
+
+    @Test
+    @DisplayName("이미 확정된 결제에는 실패를 기록하지 않는다")
+    void failWithErrorKeepsSettledPayment() {
+        Payment payment = payment(PaymentStatus.COMPLETED);
+        given(paymentRepository.findById(payment.getId())).willReturn(Optional.of(payment));
+
+        paymentProcessor.failWithError(
+                payment.getId(), PaymentErrorCode.SETTLEMENT_FAILED, new IllegalStateException("확정 실패"));
+
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.COMPLETED);
+        assertThat(payment.getErrorCode()).isNull();
     }
 
     private static WalletTransaction withdrawal(UUID paymentId) {

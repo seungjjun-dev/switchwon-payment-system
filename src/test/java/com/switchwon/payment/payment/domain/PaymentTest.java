@@ -165,6 +165,40 @@ class PaymentTest {
     }
 
     @Test
+    @DisplayName("PROCESSING 결제는 SYSTEM_ERROR와 오류 정보를 함께 남기며 FAILED로 전이한다")
+    void failBySystemError() {
+        Payment payment = paymentWith(PaymentStatus.PROCESSING);
+
+        payment.failBySystemError(PaymentErrorCode.PG_REQUEST_FAILED, "외부 PG 승인 요청을 처리하지 못했습니다.");
+
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(payment.getFailureReason()).isEqualTo(FailureReason.SYSTEM_ERROR);
+        assertThat(payment.getErrorCode()).isEqualTo(PaymentErrorCode.PG_REQUEST_FAILED);
+        assertThat(payment.getErrorMessage()).isEqualTo("외부 PG 승인 요청을 처리하지 못했습니다.");
+    }
+
+    @Test
+    @DisplayName("승인 결과를 받지 못한 실패이므로 PG 거래 식별자는 남기지 않는다")
+    void failBySystemErrorKeepsPgTransactionIdEmpty() {
+        Payment payment = paymentWith(PaymentStatus.PROCESSING);
+
+        payment.failBySystemError(PaymentErrorCode.PG_REQUEST_FAILED, "외부 PG 승인 요청을 처리하지 못했습니다.");
+
+        assertThat(payment.getPgTransactionId()).isNull();
+    }
+
+    @Test
+    @DisplayName("이미 COMPLETED인 결제는 SYSTEM_ERROR로 덮어쓸 수 없다")
+    void failBySystemErrorFromCompleted() {
+        Payment payment = paymentWith(PaymentStatus.COMPLETED);
+
+        assertThatThrownBy(() -> payment.failBySystemError(PaymentErrorCode.SETTLEMENT_FAILED, "실패"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INVALID_PAYMENT_STATUS);
+    }
+
+    @Test
     @DisplayName("확정하면 변경 시각을 갱신한다")
     void settleUpdatesTime() {
         Payment payment = paymentWith(PaymentStatus.PROCESSING);

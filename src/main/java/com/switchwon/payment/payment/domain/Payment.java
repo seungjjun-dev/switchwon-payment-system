@@ -60,6 +60,14 @@ public class Payment {
     @Column(name = "pg_requested_at")
     private OffsetDateTime pgRequestedAt;
 
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "error_code", length = 100)
+    private PaymentErrorCode errorCode;
+
+    @Column(name = "error_message", length = 500)
+    private String errorMessage;
+
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 
@@ -100,6 +108,15 @@ public class Payment {
         this.status = PaymentStatus.FAILED;
         this.failureReason = failureReason;
         this.pgTransactionId = pgTransactionId;
+        this.updatedAt = OffsetDateTime.now();
+    }
+
+    public void failBySystemError(PaymentErrorCode errorCode, String errorMessage) {
+        requireProcessing();
+        this.status = PaymentStatus.FAILED;
+        this.failureReason = FailureReason.SYSTEM_ERROR;
+        this.errorCode = errorCode;
+        this.errorMessage = errorMessage;
         this.updatedAt = OffsetDateTime.now();
     }
 
